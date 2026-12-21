@@ -18189,7 +18189,10 @@ fn a_block_joining_a_work_run_under_a_picker_stays_visible() {
 		.computed
 		.number(Property::Opacity)
 		.unwrap_or(1.0);
-	assert_eq!(opacity, 1.0, "a block that joins a work run under a sheet shows, not held at its first frame");
+	assert_eq!(
+		opacity, 1.0,
+		"a block that joins a work run under a sheet shows, not held at its first frame"
+	);
 }
 
 #[test]

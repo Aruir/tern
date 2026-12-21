@@ -407,7 +407,7 @@ pub struct TermPolicy {
 	/// pasting straight into the terminal.
 	pub custom_paste:  bool,
 	/// Keys the app keeps while a grid has focus, beyond ⌘/Super chords.
-	pub keeps:         Option<Rc<dyn Fn(&Document, NodeId, &KeyPress) -> bool>>,
+	pub keeps:         Option<Rc<dyn Fn(&Document, NodeId, &KeyPress, KeyScope) -> bool>>,
 	/// Whether plain `PageUp`/`PageDown` page the scrollback while a
 	/// program runs, as at a shell prompt.
 	pub pages:         Option<Rc<dyn Fn(&Document, NodeId) -> bool>>,
@@ -510,6 +510,15 @@ pub enum TermAction {
 	Scrubbed(Scrub),
 	/// Text committed as a paste when [`TermPolicy::custom_paste`] is true.
 	Paste(String),
+}
+
+/// What the focused grid would do with a key not kept by the host.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum KeyScope {
+	/// The normal terminal key path.
+	Terminal,
+	/// Extend by a word in the live shell prompt.
+	PromptWordSelection,
 }
 
 /// What a grid's root node holds: its [`Grid`] state and [`TermSource`].

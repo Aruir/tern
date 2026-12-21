@@ -1191,16 +1191,31 @@ pub(crate) fn claims(doc: &Document, press: &KeyPress) -> bool {
 /// the transcript's copy, the composer's keys, Tern's actions and every key
 /// of a sequence, an Escape that closes a popover or leaves a subagent, and
 /// every key while a chat's web page has the keyboard.
-pub(super) fn grid_keeps(doc: &Document, _: NodeId, press: &KeyPress) -> bool {
+pub(super) fn grid_keeps(
+	doc: &Document,
+	_: NodeId,
+	press: &KeyPress,
+	scope: stencil_termview::KeyScope,
+) -> bool {
 	let Some(ctx) = KeyContext::current(doc) else {
 		return false;
 	};
 	let plain_escape = press.key == Key::Escape && press.mods == Modifiers::default();
-	ctx.web
+	if ctx.web
 		|| ctx.copies(press)
 		|| ctx.composer.takes(press)
 		|| (plain_escape && (doc.layer_owns_back() || ctx.closes_popover || ctx.leaves_agent))
-		|| is_kept(ctx.resolve(doc, press))
+	{
+		return true;
+	}
+	let resolved = ctx.resolve(doc, press);
+	// The PC tab navigation fallback for this chord yields to prompt editing.
+	if scope == stencil_termview::KeyScope::PromptWordSelection
+		&& matches!(resolved, Some(Resolved::Run(Action::Run(Command::PrevTab | Command::NextTab))))
+	{
+		return false;
+	}
+	is_kept(resolved)
 }
 
 /// Whether the focused grid's text takes `press` ahead of the window's
@@ -2693,10 +2708,11 @@ mod tests {
 
 		let mut back = press(Key::Tab, true);
 		back.mods.shift = true;
-		assert!(grid_keeps(&app.ui, root, &back), "the grid leaves ⌃⇧Tab to the keymap");
+		use stencil_termview::KeyScope::Terminal;
+		assert!(grid_keeps(&app.ui, root, &back, Terminal), "the grid leaves ⌃⇧Tab to the keymap");
 		assert!(claims(&app.ui, &back), "the window claims ⌃⇧Tab during dispatch");
 		let typed = KeyPress::new(Key::Char('a'), NONE);
-		assert!(!grid_keeps(&app.ui, root, &typed), "an unbound key is the program's");
+		assert!(!grid_keeps(&app.ui, root, &typed, Terminal), "an unbound key is the program's");
 		assert!(!claims(&app.ui, &typed));
 
 		type_key(&mut app, &back);
@@ -2705,6 +2721,43 @@ mod tests {
 		app.ui.blur();
 		publish(&mut app);
 		assert!(claims(&app.ui, &KeyPress::new(Key::Escape, NONE)));
+	}
+
+	#[test]
+	fn prompt_selection_takes_precedence_over_tab_navigation() {
+		let dir = tempfile::tempdir().expect("tmp");
+		let settings =
+			crate::settings::Settings { shell: String::from("/bin/sh"), ..Default::default() };
+		let mut app =
+			Tern::new(crate::session::Session::new(settings, dir.path().to_path_buf(), true));
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		apply(&mut app);
+		app.render();
+		app.session.new_tab();
+		let tab = app.session.tab().expect("two tabs").id;
+		let id = app.session.focus_id().expect("the focused pane");
+		let mut screen = stencil_term::Screen::new(80, 24);
+		screen.feed(b"previous output\r\n\x1b]133;A\x07$ \x1b]133;B\x07echo alpha beta gamma");
+		app.session.pane_mut(id).unwrap().term = Some(stencil_term::Terminal::remote(
+			screen,
+			crate::session::tests::Played,
+			&stencil_term::Inbox::new(),
+		));
+		app.render();
+		let input = app.stage.grid(&app.ui, id).expect("its grid").input();
+		app.ui.focus(input);
+		let pc = stencil_termview::Keyboard::HOST.is_pc();
+		let word = KeyPress::new(Key::Left, Modifiers { shift: true, primary: pc, alt: !pc, ..NONE });
+		type_key(&mut app, &word);
+		assert_eq!(app.session.tab().unwrap().id, tab);
+		let term = app.session.term_or_mirror_mut(id).unwrap();
+		assert_eq!(term.screen().selection_text().as_deref(), Some("gamma"));
+
+		let all =
+			KeyPress::new(Key::Char('a'), Modifiers { primary: true, shift: pc, alt: pc, ..NONE });
+		type_key(&mut app, &all);
+		let term = app.session.term_or_mirror_mut(id).unwrap();
+		assert_eq!(term.screen().selection_text().as_deref(), Some("echo alpha beta gamma"));
 	}
 
 	/// Regression: tab and pane keys switched tabs and moved focus behind a

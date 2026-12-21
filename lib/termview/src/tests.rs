@@ -797,6 +797,121 @@ fn shift_arrows_select_at_the_shell_but_reach_raw_programs_unmodified() {
 }
 
 #[test]
+fn prompt_word_selection_replaces_only_the_selected_text() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+
+	for keyboard in [Keyboard::Apple, Keyboard::Linux] {
+		let mut doc = Document::new();
+		let body = doc.body();
+		let sent = Arc::new(Mutex::new(Vec::new()));
+		let mut screen = stencil_term::Screen::new(80, 24);
+		screen.feed(
+			b"previous output\r\n\x1b]133;A\x07$ \x1b]133;B\x07echo alpha beta gamma\x1b[61Gclock\x1b[24G",
+		);
+		let inbox = stencil_term::Inbox::new();
+		let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
+		let handle = GridHandle::mount(&mut doc, body, term.clone());
+		handle.with_grid(&mut doc, |grid, doc| {
+			grid.set_options(doc, Options { keyboard, ..Options::default() });
+		});
+		let target = handle.get(&doc).unwrap().input();
+		let word_mods = Modifiers {
+			shift: true,
+			alt: !keyboard.is_pc(),
+			primary: keyboard.is_pc(),
+			..Modifiers::default()
+		};
+		let key = |doc: &mut Document, key, mods| {
+			let mut ev = Event::new(EventKind::KeyDown, target);
+			ev.key = Some(key);
+			ev.mods = mods;
+			keydown(doc, handle.root(), &mut ev);
+		};
+		let type_text = |doc: &mut Document, text| {
+			doc.set_input_value(target, text);
+			typing::input(doc, handle.root(), &Event::new(EventKind::Input, target));
+		};
+		let selected = || term.borrow().screen().selection_text();
+		key(&mut doc, Key::Left, word_mods);
+		assert_eq!(selected().as_deref(), Some("gamma"));
+		key(&mut doc, Key::Left, word_mods);
+		assert_eq!(selected().as_deref(), Some("beta gamma"));
+		key(&mut doc, Key::Right, word_mods);
+		assert_eq!(selected().as_deref(), Some(" gamma"));
+		type_text(&mut doc, " x");
+		let mut expected = b"\x1b[D".repeat(10);
+		expected.extend(b"\x1b[C".repeat(10));
+		expected.extend(b"\x7f".repeat(6));
+		expected.extend(b" x");
+		assert_eq!(*sent.lock(), expected);
+		assert_eq!(selected(), None);
+
+		// Select All excludes both the earlier output and the right prompt.
+		sent.lock().clear();
+		handle.with(&mut doc, |grid, doc, term| assert!(grid.select_prompt(doc, term.unwrap())));
+		assert_eq!(selected().as_deref(), Some("echo alpha beta gamma"));
+		type_text(&mut doc, "x");
+		assert_eq!(*sent.lock(), [b"\x7f".repeat(21), vec![b'x']].concat());
+
+		// The context-menu selection is for copying, even after a prompt
+		// selection.
+		sent.lock().clear();
+		handle.with(&mut doc, |grid, doc, term| {
+			let term = term.unwrap();
+			grid.select_prompt(doc, term);
+			grid.select_all(doc, term);
+		});
+		assert!(selected().unwrap().starts_with("previous output"));
+		type_text(&mut doc, "y");
+		assert_eq!(sent.lock().as_slice(), b"y");
+
+		// Once a program starts, send its original modified arrow and never
+		// erase.
+		term.borrow_mut().screen_mut().feed(b"\r\n\x1b]133;C\x07");
+		sent.lock().clear();
+		key(&mut doc, Key::Left, word_mods);
+		key(&mut doc, Key::Right, word_mods);
+		let expected = if keyboard.is_pc() {
+			b"\x1b[1;6D\x1b[1;6C"
+		} else {
+			b"\x1b[1;4D\x1b[1;4C"
+		};
+		assert_eq!(sent.lock().as_slice(), expected);
+	}
+}
+
+#[test]
+fn prompt_delete_counts_wide_characters_across_a_wrap() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	let body = doc.body();
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let mut screen = stencil_term::Screen::new(8, 4);
+	screen.feed("\x1b]133;A\x07$ \x1b]133;B\x07abcde界fg".as_bytes());
+	let inbox = stencil_term::Inbox::new();
+	let term = Rc::new(RefCell::new(Terminal::remote(screen, Recorder(sent.clone()), &inbox)));
+	let handle = GridHandle::mount(&mut doc, body, term.clone());
+	for key in [TermKey::Backspace, TermKey::Delete] {
+		handle.with(&mut doc, |grid, doc, term| {
+			let term = term.unwrap();
+			grid.type_key(doc, term, TermKey::Left, Mods::CTRL | Mods::SHIFT, None);
+		});
+		assert_eq!(term.borrow().screen().selection_text().as_deref(), Some("abcde界fg"));
+		handle.with(&mut doc, |grid, doc, term| {
+			grid.type_key(doc, term.unwrap(), key, Mods::EMPTY, None);
+		});
+		let mut expected = b"\x1b[D".repeat(8);
+		expected.extend(b"\x1b[C".repeat(8));
+		expected.extend(b"\x7f".repeat(8));
+		assert_eq!(*sent.lock(), expected);
+		assert!(!term.borrow().screen().has_selection());
+		sent.lock().clear();
+	}
+}
+
+#[test]
 fn windows_right_click_requests_clipboard_even_when_a_cli_tracks_mouse() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();

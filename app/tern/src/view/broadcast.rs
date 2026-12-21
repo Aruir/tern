@@ -99,7 +99,7 @@ pub(super) fn typed(app: &mut Tern, source: u64, input: Sending<'_>) {
 				return;
 			};
 			match input {
-				Sending::Text(text) => grid.type_bytes(doc, term, text.as_bytes()),
+				Sending::Text(text) => grid.type_text(doc, term, text),
 				Sending::Key(key, mods, base) => grid.type_key(doc, term, key, mods, base),
 				Sending::Paste(_) => {},
 			}

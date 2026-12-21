@@ -317,6 +317,9 @@ pub fn send_key(term: &mut Terminal, key: TermKey, mods: Mods, base: Option<char
 /// A click moves across the command in one write rather than one PTY
 /// round trip per character. Only plain shell prompts use this path.
 pub(super) fn move_input(term: &mut Terminal, delta: i32) {
+	if delta == 0 {
+		return;
+	}
 	let key = if delta < 0 {
 		TermKey::Left
 	} else {

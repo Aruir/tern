@@ -260,12 +260,17 @@ impl Screen {
 		let start = self.input_start_grid()?;
 		let line = self.grid.get(row)?;
 		if right {
-			let width = line.cells().get(usize::from(col))?.width();
-			let next = col + if width == Width::Wide { 2 } else { 1 };
-			if next == self.cols() && line.wrapped && row + 1 < self.rows {
+			let cell = line.cells().get(usize::from(col))?;
+			let next = col + if cell.width() == Width::Wide { 2 } else { 1 };
+			if !cell.is_blank()
+				&& line.wrapped
+				&& row + 1 < self.rows
+				&& (next == self.cols() || self.input_wrap_padding(row, next))
+			{
 				return Some((row + 1, 0));
 			}
-			return (usize::from(next) <= xlimit(line)).then_some((row, next));
+			// A gap can separate the command from a right-aligned prompt.
+			return (!cell.is_blank()).then_some((row, next));
 		}
 		if (row, col) <= start {
 			return None;
@@ -275,7 +280,15 @@ impl Screen {
 			if !self.grid.get(prev).is_some_and(|l| l.wrapped) {
 				return None;
 			}
-			(prev, self.cols())
+			let last = self.cols() - 1;
+			(
+				prev,
+				if self.input_wrap_padding(prev, last) {
+					last
+				} else {
+					self.cols()
+				},
+			)
 		} else {
 			(row, col)
 		};
@@ -285,6 +298,13 @@ impl Screen {
 			.get(usize::from(col))
 			.is_some_and(|c| c.width() == Width::Spacer);
 		Some((row, col.saturating_sub(u16::from(spacer))))
+	}
+
+	/// A wide glyph wraps early rather than occupying the last column alone.
+	fn input_wrap_padding(&self, row: usize, col: u16) -> bool {
+		col + 1 == self.cols()
+			&& self.grid[row].cell(usize::from(col)).is_blank()
+			&& self.grid[row + 1].cell(0).width() == Width::Wide
 	}
 
 	/// Caret in a completed shell prompt. A program running its own mouse
@@ -314,6 +334,52 @@ impl Screen {
 		let (next_row, next_col) = self.input_step_grid((grid_row, col), right)?;
 		let vis = next_row + self.scroll.offset;
 		(vis < self.rows).then_some((vis as u16, next_col))
+	}
+
+	/// The next word boundary in the live input and the arrows it takes to
+	/// reach it: skip separators, then take the next word in that direction.
+	#[must_use]
+	pub fn input_word_step(&self, mut at: (u16, u16), right: bool) -> Option<((u16, u16), i32)> {
+		let mut steps = 0;
+		let mut in_word = false;
+		while let Some(next) = self.input_step(at, right) {
+			let (row, col) = if right { at } else { next };
+			let word = self.extends_word(self.abs_row(usize::from(row)), usize::from(col), right);
+			if in_word && !word {
+				break;
+			}
+			in_word |= word;
+			at = next;
+			steps += 1;
+		}
+		(steps != 0).then_some((at, if right { steps } else { -steps }))
+	}
+
+	/// End of the prompt's visible input line, following soft wraps.
+	#[must_use]
+	pub fn input_end(&self) -> Option<(u16, u16)> {
+		let mut end = self.input_start()?;
+		while let Some(next) = self.input_step(end, true) {
+			end = next;
+		}
+		Some(end)
+	}
+
+	/// Signed number of shell editing steps between two carets in the input.
+	/// Walk forward to avoid treating padding or a right prompt as input.
+	#[must_use]
+	pub fn input_steps(&self, from: (u16, u16), to: (u16, u16)) -> Option<i32> {
+		let mut at = from.min(to);
+		if at < self.input_start()? {
+			return None;
+		}
+		let end = from.max(to);
+		let mut count = 0;
+		while at < end {
+			at = self.input_step(at, true)?;
+			count += 1;
+		}
+		(at == end).then_some(if to < from { -count } else { count })
 	}
 
 	/// Signed number of arrows to a click in the live command. A click in

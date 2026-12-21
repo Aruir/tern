@@ -144,7 +144,7 @@ Every command can be overridden. The override is consulted at the top of the com
 | Id | Palette label | Apple | PC | Notes |
 | --- | --- | --- | --- | --- |
 | `copy` | Copy | ⌘C | Ctrl+Shift+C, Ctrl+Insert | On Apple keyboards ⌘C is also taken natively by the grid and text fields |
-| `select_all` | Select all | ⌘A | Ctrl+Alt+Shift+A | In a terminal: its composer's text, else its whole scrollback and screen |
+| `select_all` | Select all | ⌘A | Ctrl+Alt+Shift+A | Selects the composer or integrated shell command line when editing; otherwise selects the whole terminal. The terminal context menu's Select All always selects the whole terminal. |
 | `paste` | Paste | ⌘V | Ctrl+Shift+V, Shift+Insert | On Apple keyboards ⌘V is also taken natively |
 | `paste_selection` | Paste selection | | Ctrl+Shift+S | |
 | `find` | Find in scrollback | ⌘F | Ctrl+Shift+F | In a browser block it finds on the page; PCs there also take Ctrl+F ([`browser.find`](#browser-blocks-browser)) |
@@ -375,6 +375,8 @@ tern.bind("ctrl+alt+1", "goto_tab:1")
 tern.bind("ctrl+alt+c", "text:\x03") -- send ^C
 tern.bind("ctrl+a>%", "split_right")
 ```
+
+At an integrated shell prompt, Shift+Option+←/→ (Apple) or Ctrl+Shift+←/→ (PC) extends the command line selection by a word. Typing replaces the selection; Backspace or Delete removes it. Selections made for copying terminal output don't edit the command line.
 
 ### Text editing: `edit.*`
 

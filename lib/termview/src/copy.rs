@@ -379,10 +379,10 @@ impl Grid {
 		self.flash.copied = ui.now + COPIED_MS;
 	}
 
-	/// Selects everything `term` keeps (Edit › Select All,
-	/// [`stencil_term::Screen::select_all`]) and draws it; false when no
-	/// line holds text.
+	/// Selects the whole terminal buffer ([`stencil_term::Screen::select_all`])
+	/// and draws it; false when no line holds text.
 	pub fn select_all(&mut self, ui: &mut Document, term: &mut Terminal) -> bool {
+		self.typing.selection = None;
 		let selected = term.screen_mut().select_all();
 		self.mouse.mode = SelectionMode::Char;
 		self.draw(ui, term);

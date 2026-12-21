@@ -779,7 +779,26 @@ fn open_pane_menu(
 	if shell {
 		items.push(item(Command::Paste));
 		if !chat {
-			items.push(item(Command::SelectAll));
+			let command = Command::SelectAll;
+			items.push(
+				MenuItem::new(command.label())
+					.lead(command.icon())
+					.on_click(move |doc: &mut Document| {
+						super::defer(doc, move |app| {
+							if let Some(handle) = app.stage.grid_handle(id) {
+								handle.with_term(
+									&mut app.ui,
+									app.session.term_or_mirror_mut(id),
+									|grid, doc, term| {
+										if let Some(term) = term {
+											grid.select_all(doc, term);
+										}
+									},
+								);
+							}
+						});
+					}),
+			);
 		}
 		// An omp chat: a link back to it (the press focused the pane).
 		#[cfg(desktop)]

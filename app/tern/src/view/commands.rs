@@ -3344,8 +3344,8 @@ fn open_app_data(app: &mut Tern) {
 	);
 }
 
-/// Selects all of the focused terminal's text: its composer's while native
-/// editing applies there, else everything its scrollback and screen hold.
+/// Selects the focused terminal's composer, live shell command line, or
+/// whole buffer, in that order.
 /// False when no terminal grid holds the keys.
 pub fn select_all(app: &mut Tern) -> bool {
 	let Some(id) = super::composer::focused_grid(app) else {
@@ -3356,7 +3356,9 @@ pub fn select_all(app: &mut Tern) -> bool {
 	}
 	if let Some(handle) = app.stage.grid_handle(id) {
 		handle.with_term(&mut app.ui, app.session.term_or_mirror_mut(id), |grid, doc, term| {
-			if let Some(term) = term {
+			if let Some(term) = term
+				&& !grid.select_prompt(doc, term)
+			{
 				grid.select_all(doc, term);
 			}
 		});

@@ -23,38 +23,73 @@ pub(super) struct InputSelection {
 	head:   (u16, u16),
 }
 
-impl Typing {
-	/// The shell moves by a plain arrow. The grid owns the highlight, so
-	/// shells without bindings for CSI 1;2D/C never insert their suffixes.
-	fn shift_arrow(&mut self, term: &mut Terminal, key: TermKey) -> bool {
-		let screen = term.screen();
-		let Some(caret) = screen.input_caret() else {
-			return false;
-		};
-		let mut sel = self
-			.selection
-			.filter(|_| screen.has_selection())
-			.unwrap_or(InputSelection { anchor: caret, head: caret });
-		let Some(head) = screen.input_step(sel.head, key == TermKey::Right) else {
-			return true;
-		};
-		sel.head = head;
-		if head == sel.anchor {
-			term.screen_mut().clear_selection();
-			self.selection = None;
-		} else {
-			let first = head.min(sel.anchor);
-			let last = head.max(sel.anchor);
-			// Screen selections include both endpoint cells, unlike carets.
+impl InputSelection {
+	/// Screen selections include both endpoint cells, unlike carets.
+	fn cells(self, cols: u16) -> Option<((u16, u16), (u16, u16))> {
+		let first = self.anchor.min(self.head);
+		let last = self.anchor.max(self.head);
+		(first != last).then(|| {
 			let end = if last.1 == 0 {
-				(last.0 - 1, screen.cols() - 1)
+				(last.0 - 1, cols - 1)
 			} else {
 				(last.0, last.1 - 1)
 			};
-			term.screen_mut().select(first, end);
-			self.selection = Some(sel);
+			(first, end)
+		})
+	}
+}
+
+/// The live input caret, not an old prompt still visible in scrollback.
+fn prompt_caret(screen: &stencil_term::Screen) -> Option<(u16, u16)> {
+	if screen.display_offset() == 0 {
+		screen.input_caret()
+	} else {
+		None
+	}
+}
+
+impl Typing {
+	fn input_selection(&self, screen: &stencil_term::Screen) -> Option<InputSelection> {
+		let selection = self.selection?;
+		let cells = selection
+			.cells(screen.cols())
+			.map(|((ar, ac), (br, bc))| ((i64::from(ar), ac), (i64::from(br), bc)));
+		(cells == screen.selection_ends()).then_some(selection)
+	}
+
+	fn select_input(&mut self, term: &mut Terminal, selection: InputSelection, motion: i32) {
+		keys::move_input(term, motion);
+		let screen = term.screen_mut();
+		if let Some((first, last)) = selection.cells(screen.cols()) {
+			screen.select(first, last);
+		} else {
+			screen.clear_selection();
 		}
-		send_key(term, key, Mods::EMPTY, None);
+		self.selection = Some(selection);
+	}
+
+	fn clear_input_selection(&mut self, term: &mut Terminal) {
+		if self.input_selection(term.screen()).is_some() {
+			term.screen_mut().clear_selection();
+		}
+		self.selection = None;
+	}
+
+	/// The shell owns the buffer. Move from the predicted head to the right
+	/// edge before erasing, even when the last selection arrows haven't echoed.
+	fn erase_input_selection(&mut self, term: &mut Terminal) -> bool {
+		let screen = term.screen();
+		let Some(selection) = self.input_selection(screen).filter(|s| s.anchor != s.head) else {
+			return false;
+		};
+		let Some(steps) =
+			prompt_caret(screen).and_then(|_| screen.input_steps(selection.head, selection.anchor))
+		else {
+			return false;
+		};
+		self.clear_input_selection(term);
+		keys::move_input(term, steps.max(0));
+		term.write(&vec![0x7f; steps.unsigned_abs() as usize]);
 		true
 	}
 }
@@ -125,9 +160,7 @@ impl Grid {
 		sending: bool,
 		send: impl FnOnce(&mut Terminal),
 	) {
-		if self.typing.selection.take().is_some() {
-			term.screen_mut().clear_selection();
-		}
+		self.typing.clear_input_selection(term);
 		if self.follows_typing(sending) {
 			self.follow();
 			send(term);
@@ -146,6 +179,7 @@ impl Grid {
 	/// user (a paste, dropped or picked paths), as typing goes: the view
 	/// stays put while the docked composer has the keys.
 	pub fn show_input(&mut self, ui: &mut Document, term: &mut Terminal) {
+		self.typing.clear_input_selection(term);
 		if !self.at_composer() {
 			self.scroll_to_end(ui, term);
 		}
@@ -159,6 +193,17 @@ impl Grid {
 		self.type_stroke(ui, term, predict::Stroke::Other, false, |term| term.write(bytes));
 	}
 
+	/// Types committed text, replacing a live prompt selection if present.
+	pub fn type_text(&mut self, ui: &mut Document, term: &mut Terminal, text: &str) {
+		let replaced = !text.contains(char::is_control) && self.typing.erase_input_selection(term);
+		let mut chars = text.chars();
+		let stroke = match (replaced, chars.next(), chars.next()) {
+			(false, Some(ch), None) => predict::Stroke::Char(ch),
+			_ => predict::Stroke::Other,
+		};
+		self.type_stroke(ui, term, stroke, false, |term| term.write(text.as_bytes()));
+	}
+
 	/// A key forwarded from another grid. Encode it for this program, not
 	/// the one that has focus, without firing the host's input hooks again.
 	pub fn type_key(
@@ -169,17 +214,106 @@ impl Grid {
 		mods: Mods,
 		base: Option<char>,
 	) {
-		// Shift+←/→ at a prompt selects here as it does where it was typed.
-		if mods == Mods::SHIFT
-			&& matches!(key, TermKey::Left | TermKey::Right)
-			&& self.typing.shift_arrow(term, key)
+		self.send_typing_key(ui, term, key, mods, base);
+		self.cursor.epoch = ui.now;
+		self.draw(ui, term);
+		self.blink(ui, false);
+	}
+
+	fn input_arrow(&self, key: TermKey, mods: Mods) -> Option<bool> {
+		if !matches!(key, TermKey::Left | TermKey::Right) {
+			return None;
+		}
+		match mods {
+			Mods::SHIFT => Some(false),
+			m if m == Mods::CTRL | Mods::SHIFT => Some(true),
+			m if m == Mods::ALT | Mods::SHIFT
+				&& !matches!(self.options.keyboard, Keyboard::Linux | Keyboard::Windows) =>
+			{
+				Some(true)
+			},
+			_ => None,
+		}
+	}
+
+	fn send_typing_key(
+		&mut self,
+		ui: &mut Document,
+		term: &mut Terminal,
+		key: TermKey,
+		mods: Mods,
+		base: Option<char>,
+	) {
+		let screen = term.screen();
+		if let Some(word) = self.input_arrow(key, mods)
+			&& let Some(caret) = prompt_caret(screen)
 		{
-			self.draw(ui, term);
+			let mut selection = self
+				.typing
+				.input_selection(screen)
+				.unwrap_or(InputSelection { anchor: caret, head: caret });
+			let right = key == TermKey::Right;
+			let step = if word {
+				screen.input_word_step(selection.head, right)
+			} else {
+				screen
+					.input_step(selection.head, right)
+					.map(|p| (p, if right { 1 } else { -1 }))
+			};
+			if let Some((head, motion)) = step {
+				selection.head = head;
+				self
+					.typing
+					.predict
+					.key(predict::Stroke::Other, screen, ui.now);
+				self.typing.select_input(term, selection, motion);
+			}
+			return;
+		}
+		if mods.is_empty()
+			&& matches!(key, TermKey::Backspace | TermKey::Delete)
+			&& self.typing.erase_input_selection(term)
+		{
+			self
+				.typing
+				.predict
+				.key(predict::Stroke::Other, term.screen(), ui.now);
+			self.follow();
 			return;
 		}
 		let sending = key == TermKey::Enter && mods == Mods::EMPTY;
 		self
-			.type_stroke(ui, term, stroke(key, mods), sending, |term| send_key(term, key, mods, base));
+			.typing
+			.predict
+			.key(stroke(key, mods), term.screen(), ui.now);
+		self.send_typed(ui, term, sending, |term| send_key(term, key, mods, base));
+	}
+
+	/// Selects the command line of a visible integrated prompt, including an
+	/// empty line. False when the terminal is not editing such a line.
+	pub fn select_prompt(&mut self, ui: &mut Document, term: &mut Terminal) -> bool {
+		let screen = term.screen();
+		let (Some(caret), Some(start), Some(end)) =
+			(prompt_caret(screen), screen.input_start(), screen.input_end())
+		else {
+			return false;
+		};
+		let from = self
+			.typing
+			.input_selection(screen)
+			.map_or(caret, |s| s.head);
+		let Some(motion) = screen.input_steps(from, end).filter(|&n| n >= 0) else {
+			return false;
+		};
+		self
+			.typing
+			.predict
+			.key(predict::Stroke::Other, screen, ui.now);
+		self
+			.typing
+			.select_input(term, InputSelection { anchor: start, head: end }, motion);
+		self.draw(ui, term);
+		true
 	}
 
 	fn type_stroke(
@@ -427,9 +561,7 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 		return;
 	};
 	let p = policy(doc, root);
-	if p.keeps.as_ref().is_some_and(|f| f(doc, root, &pressed)) {
-		return;
-	}
+	let mut scope = KeyScope::Terminal;
 	let pages = p.pages.as_ref().is_some_and(|f| f(doc, root));
 	let mut computed_press = None;
 	lend(doc, root, |grid, ui, term| {
@@ -452,6 +584,12 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 		});
 		let kitty = term.screen().key_flags() != 0;
 		let p = press(grid.options.keyboard, &pressed, composing, option, kitty);
+		if let Press::Send(key, mods) = p
+			&& grid.input_arrow(key, mods) == Some(true)
+			&& prompt_caret(term.screen()).is_some()
+		{
+			scope = KeyScope::PromptWordSelection;
+		}
 		let p = if pages || term.screen().at_prompt() {
 			page_scrollback(p)
 		} else {
@@ -471,6 +609,13 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			_ => p,
 		});
 	});
+	if p
+		.keeps
+		.as_ref()
+		.is_some_and(|f| f(doc, root, &pressed, scope))
+	{
+		return;
+	}
 	let Some(press) = computed_press else {
 		return;
 	};
@@ -503,19 +648,7 @@ pub fn keydown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 			},
 			Press::Send(key, mods) => {
 				if let Some(term) = term.as_deref_mut() {
-					let selecting = mods == Mods::SHIFT
-						&& matches!(key, TermKey::Left | TermKey::Right)
-						&& grid.typing.shift_arrow(term, key);
-					if !selecting {
-						grid
-							.typing
-							.predict
-							.key(stroke(key, mods), term.screen(), ui.now);
-						// A plain Return follows the live end even from the composer.
-						let sending = key == TermKey::Enter && mods == Mods::EMPTY;
-						let base = pressed.us_char();
-						grid.send_typed(ui, term, sending, |term| send_key(term, key, mods, base));
-					}
+					grid.send_typing_key(ui, term, key, mods, pressed.us_char());
 				}
 			},
 			Press::Page(dir) => {
@@ -571,7 +704,8 @@ pub fn input(doc: &mut Document, root: NodeId, ev: &Event) {
 		return;
 	}
 	doc.set_input_value(ev.target, "");
-	let sending = if commits_as_paste(&text) {
+	let paste = commits_as_paste(&text);
+	let sending = if paste {
 		Sending::Paste(&text)
 	} else {
 		Sending::Text(&text)
@@ -592,27 +726,24 @@ pub fn input(doc: &mut Document, root: NodeId, ev: &Event) {
 	let custom_paste = p.custom_paste;
 	let mut pasted = false;
 	let ran = lend(doc, root, |grid, ui, term| {
-		grid.cursor.epoch = ui.now;
 		if let Some(term) = term {
-			let mut chars = text.chars();
-			let typed = match (chars.next(), chars.next()) {
-				(Some(ch), None) => predict::Stroke::Char(ch),
-				_ => predict::Stroke::Other,
-			};
-			grid.typing.predict.key(typed, term.screen(), ui.now);
-			if commits_as_paste(&text) {
-				if custom_paste {
-					pasted = true;
-				} else {
-					term.paste(&text, Vec::new());
-					grid.show_input(ui, term);
-					grid.draw(ui, term);
-				}
+			if !paste {
+				grid.type_text(ui, term, &text);
+				return;
+			}
+			grid
+				.typing
+				.predict
+				.key(predict::Stroke::Other, term.screen(), ui.now);
+			if custom_paste {
+				pasted = true;
 			} else {
-				grid.send_typed(ui, term, false, |term| term.write(text.as_bytes()));
+				term.paste(&text, Vec::new());
+				grid.show_input(ui, term);
 				grid.draw(ui, term);
 			}
 		}
+		grid.cursor.epoch = ui.now;
 		grid.blink(ui, false);
 	});
 	if !ran {
