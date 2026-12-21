@@ -97,6 +97,7 @@ use super::{
 	services::Capability,
 };
 use crate::{
+	plugins::{Event as PluginEvent, NotebookInput, PaneButton},
 	session::{
 		Pane,
 		file::{FileRef, Where},
@@ -254,19 +255,20 @@ struct NotebookId(u64);
 
 /// Props rendered by [`NotebookPane`].
 struct NotebookProps {
-	id:    u64,
-	name:  String,
-	dir:   String,
-	loc:   String,
-	dirty: bool,
-	phase: Phase,
-	chip:  (kernel::Chip, String, String),
-	kind:  Option<CellKind>,
-	busy:  bool,
-	sheet: (Option<Sheet>, u16),
-	empty: bool,
-	font:  u16,
-	note:  Option<(String, String)>,
+	id:      u64,
+	name:    String,
+	dir:     String,
+	loc:     String,
+	dirty:   bool,
+	phase:   Phase,
+	chip:    (kernel::Chip, String, String),
+	kind:    Option<CellKind>,
+	busy:    bool,
+	sheet:   (Option<Sheet>, u16),
+	empty:   bool,
+	font:    u16,
+	note:    Option<(String, String)>,
+	plugins: Option<Rc<[PaneButton]>>,
 }
 
 const NOTEBOOK: stencil_ui::Sheet = sheet!("../../../styles/notebook.css");
@@ -284,7 +286,7 @@ fn slot(doc: &Document, parent: NodeId, class: &str) -> NodeId {
 }
 
 /// Actions emitted by [`NotebookPane`] and notebook timers/subviews.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum NotebookAction {
 	Chord(NotebookChord),
 	SetKind(CellKind),
@@ -296,12 +298,20 @@ pub(super) enum NotebookAction {
 	Retry,
 	OpenAnother,
 	PageScrolled,
-	GripDown { x: f32, grip: NodeId },
+	GripDown {
+		x:    f32,
+		grip: NodeId,
+	},
 	GripMove(f32),
 	GripUp(NodeId),
 	Autosave,
 	Complete(u64),
 	HelpFollow(u64),
+	/// A plugin's toolbar button (`tern.notebook.button`).
+	Plugin {
+		plugin: String,
+		id:     String,
+	},
 }
 
 /// Retained chrome and slots of one notebook block.
@@ -495,6 +505,19 @@ impl RetainedComponent for NotebookPane {
 							title={chord_title(NotebookChord::Sheet(Sheet::Help))}
 							aria-label={chord_aria(NotebookChord::Sheet(Sheet::Help))}
 							on:click={NotebookAction::ToggleSheet(Sheet::Help)}><i:help/></button>
+						if props.plugins.is_some() {
+							<span class="nb-div nb-x"/>
+						}
+						for b in props.plugins.iter().flat_map(|buttons| buttons.iter()), key = (b.plugin.clone(), b.id.clone()) {
+							<button class="icon-btn nb-hb nb-plugin"
+								data-plugin={b.plugin.as_str()}
+								data-id={b.id.as_str()}
+								title={b.title.as_str()}
+								aria-label={b.title.as_str()}
+								on:click={NotebookAction::Plugin { plugin: b.plugin.clone(), id: b.id.clone() }}>
+								<Icon props={tern_surface::icons::named(&b.icon).unwrap_or(Icon::Puzzle)}/>
+							</button>
+						}
 						<button class="icon-btn nb-hb"
 							aria-label={tr!("blocks.notebook.notebook_menu")}
 							title={tr!("blocks.notebook.notebook")}
@@ -930,6 +953,7 @@ fn mount(doc: &mut Document, body: NodeId, id: u64, block: &NotebookBlock) -> No
 		empty: false,
 		font: DEFAULT_FONT,
 		note: None,
+		plugins: None,
 	};
 	let root = doc.mount_component::<NotebookPane>(body, initial);
 	// The keyboard and its accessories resize the page, not the editor.
@@ -944,7 +968,7 @@ fn mount(doc: &mut Document, body: NodeId, id: u64, block: &NotebookBlock) -> No
 	doc.on(root, EventKind::PointerDown, move |doc, ev| pressed(doc, id, ev));
 	doc.on(root, EventKind::KeyDown, move |doc, ev| assist_key(doc, id, ev));
 	doc.on_action::<NotebookAction>(root, move |doc, act| {
-		let act = *act;
+		let act = act.clone();
 		crate::view::defer(doc, move |app| match act {
 			NotebookAction::Chord(chord) => chord_in(app, id, chord),
 			NotebookAction::SetKind(kind) => ops::set_kind(app, id, kind),
@@ -962,6 +986,11 @@ fn mount(doc: &mut Document, body: NodeId, id: u64, block: &NotebookBlock) -> No
 			NotebookAction::Autosave => autosave(app, id),
 			NotebookAction::Complete(typed_now) => complete::due_complete(app, id, typed_now),
 			NotebookAction::HelpFollow(moves) => help::due(app, id, moves),
+			NotebookAction::Plugin { plugin, id: button } => {
+				if let Some(notebook) = plugin_input(app, id) {
+					crate::plugins::notebook_button(app, &plugin, &button, &notebook);
+				}
+			},
 		});
 		true
 	});
@@ -1121,6 +1150,7 @@ pub(in crate::view) fn sync_provider(app: &mut Tern) {
 	for id in ids {
 		drag::cancel_replaced(app, id);
 		find::prepare(app, id);
+		note_dirty(app, id);
 		sync_view(app, id);
 		phone::sync(app, id);
 		find::sync(app, id);
@@ -1181,6 +1211,50 @@ fn autosave(app: &mut Tern, id: u64) {
 	}
 }
 
+/// Block `id` as plugins see it (`None`: no notebook shows there).
+fn plugin_input(app: &Tern, id: u64) -> Option<NotebookInput> {
+	let block = app.session.pane(id).and_then(Pane::notebook)?;
+	let view = app.stage.registered::<NotebookView>(id)?;
+	let model = view.model.as_ref().filter(|_| view.phase == Phase::Ready);
+	Some(NotebookInput {
+		pane:     id,
+		path:     block.path.to_string_lossy().into_owned(),
+		host:     app
+			.session
+			.host(hosts::host_of(id))
+			.map_or_default(|h| h.name.clone()),
+		phase:    match view.phase {
+			Phase::Loading => "loading",
+			Phase::Ready => "ready",
+			Phase::Failed(_) => "failed",
+		},
+		dirty:    view.dirty(),
+		untitled: block.untitled,
+		active:   model
+			.and_then(|m| m.get(m.selection.active))
+			.map(|cell| cell.key),
+		selected: model.map_or_default(Model::selected_keys),
+	})
+}
+
+/// Queues a notebook event for normal plugin event delivery.
+fn tell_plugins(app: &mut Tern, event: PluginEvent) {
+	app.session.plugin.events.push(event);
+	app.service_wake(Capability::Plugins).wake();
+}
+
+/// Tells the plugins when block `id` began or stopped having unsaved
+/// changes since the toolbar last showed it (`notebook_dirty`).
+fn note_dirty(app: &mut Tern, id: u64) {
+	let Some(view) = app.stage.registered::<NotebookView>(id) else {
+		return;
+	};
+	let dirty = view.dirty();
+	if dirty != view.dirty_shown(&app.ui) {
+		tell_plugins(app, PluginEvent::NotebookDirty { pane: id, dirty });
+	}
+}
+
 /// Brings block `id`'s view up to date.
 fn sync_view(app: &mut Tern, id: u64) {
 	let Some(block) = app.session.pane(id).and_then(Pane::notebook).cloned() else {
@@ -1197,6 +1271,7 @@ fn sync_view(app: &mut Tern, id: u64) {
 	let runtime = PathBuf::new();
 	let interactive = settings.interactive_html && cfg!(hosts);
 	let note = kernel::note(app, id);
+	let plugins = app.plugins.notebook_buttons();
 	let Tern { ui, stage, .. } = app;
 	let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
 		return;
@@ -1229,6 +1304,7 @@ fn sync_view(app: &mut Tern, id: u64) {
 		empty: view.model.as_ref().is_some_and(|m| m.cells.is_empty()),
 		font,
 		note,
+		plugins,
 	};
 	ui.patch_component::<NotebookPane>(view.root, props);
 	let Some(model) = &view.model else {

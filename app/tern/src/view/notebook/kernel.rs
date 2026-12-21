@@ -37,6 +37,7 @@ use stencil_window::system::{FileFilter, MessageBox, MessageKind};
 use web_time::Instant;
 
 use super::{
+	super::services::Capability,
 	Phase,
 	io::{self, Ask},
 	model::Run,
@@ -48,6 +49,7 @@ use crate::{
 		client::{Client, HostKernel, NotebookSession},
 		notebook::{NotebookReply, NotebookRequest, Running},
 	},
+	plugins::Event as PluginEvent,
 	session::{
 		Pane,
 		hosts::{HostId, host_of, on_this_machine},
@@ -645,6 +647,7 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 	let mut started_now = false;
 	#[cfg(desktop)]
 	listed(app, id);
+	let mut finished = false;
 	{
 		let Tern { session, stage, .. } = &mut *app;
 		let Some(view) = stage.registered_mut::<crate::view::notebook::NotebookView>(id) else {
@@ -741,10 +744,24 @@ pub fn poll(app: &mut Tern, id: u64) -> bool {
 			.map_or_default(|kernel| kernel.events());
 		landed |= !events.is_empty();
 		for event in events {
-			if let Some(d) = apply(view, event, record) {
+			if let Some(d) = apply(view, event, record, |cell, done| {
+				let status = match done {
+					Done::Ok => "ok",
+					Done::Error => "error",
+					Done::Aborted => "aborted",
+				};
+				session
+					.plugin
+					.events
+					.push(PluginEvent::NotebookCellFinished { pane: id, cell, status });
+				finished = true;
+			}) {
 				died = Some((d, true));
 			}
 		}
+	}
+	if finished {
+		app.service_wake(Capability::Plugins).wake();
 	}
 	if started_now {
 		send_waiting(app, id, stop_on_error);
@@ -830,7 +847,12 @@ fn adopt(runner: &mut Runner, running: &Running, host: &str) {
 
 /// Applies one kernel event to block `view`'s cells; returns the message
 /// of a death.
-fn apply(view: &mut super::NotebookView, event: KernelEvent, record: bool) -> Option<String> {
+fn apply(
+	view: &mut super::NotebookView,
+	event: KernelEvent,
+	record: bool,
+	finished: impl FnOnce(u32, Done),
+) -> Option<String> {
 	let runner = &mut view.kernel;
 	let model = view.model.as_mut();
 	match event {
@@ -906,6 +928,7 @@ fn apply(view: &mut super::NotebookView, event: KernelEvent, record: bool) -> Op
 				&& let Some(cell) = model.get_mut(key)
 			{
 				cell.run = Run::Idle;
+				finished(key, status);
 				if status == Done::Error {
 					runner.failures += 1;
 				}

@@ -258,6 +258,30 @@ tern.files.button({
 	end,
 })
 
+tern.notebook.button({
+	id = "snapshot",
+	title = "Hello notebook",
+	icon = "sparkle",
+	run = function(nb, cx)
+		cx.notebook:export(nb.pane):next(function(text, err, cx)
+			if err then
+				error(err)
+			end
+			local file = tern.json.decode(text)
+			cx:toast(
+				"info",
+				"Hello " .. string.match(nb.path, "[^/\\]+$"),
+				string.format(
+					"%d of %d cells selected%s",
+					#nb.selected,
+					#file.cells,
+					nb.dirty and ", unsaved" or ""
+				)
+			)
+		end)
+	end,
+})
+
 tern.css("chrome", [[
 #widgetbar .wg-seg[data-plugin="hello"] {
 	background: #f5c542;

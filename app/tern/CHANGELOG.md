@@ -44,6 +44,7 @@ versions (`src/changelog.rs`).
 #### Plugins
 
 - **Plugin tests**: `tern plugin test DIR` runs the scenarios in a package's `tests` folder in a headless Tern, apart from your installed plugins and their data
+- **Notebook buttons**: plugins can add buttons to the notebook toolbar with `tern.notebook.button`; a click hands them that notebook, its file and its selected cells
 - **Floating panels and host tools for plugins**: window plugins can float a persistent panel over panes (`overlay.panel`) and call Carly's host tools (`tern.tools`) once approved in Settings › Plugins
 - `cx.session:layout` leaves and floats name each pane's `kind`, so a plugin walking a tab needs no `cx.session:pane` call per pane
 - Plugins can set a split's exact share in any tab with `cx.layout:set_ratio`, using the split ids `cx.session:layout` now reports
@@ -53,6 +54,8 @@ versions (`src/changelog.rs`).
 - Plugin commands can belong to one of the plugin's blocks: their keys work only there and can be changed in Settings › Keyboard, single keys like `j` included
 - Phone pickers can let you select a row to inspect it before applying your choice with a separate button
 - Plugin windows can ask language servers for definitions, references and hover text, with the new `lsp` permission in Settings › Plugins
+- Plugins can export a notebook losslessly, save or reload it without a dialog and read its selection with `cx.notebook:export`, `save`, `reload` and `info`
+- The `notebook_saved`, `notebook_dirty` and `notebook_cell_finished` events tell plugins when a notebook is written, gains unsaved changes or finishes running a cell
 
 ### Changed
 

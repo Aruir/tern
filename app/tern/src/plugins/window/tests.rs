@@ -61,7 +61,7 @@ fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
 		..Window::default()
 	};
 	app.plugins.rebuild();
-	let button = |id: &str, title: &str, icon: &str| FilesButton {
+	let button = |id: &str, title: &str, icon: &str| PaneButton {
 		plugin: String::from("probe"),
 		id:     id.to_owned(),
 		title:  title.to_owned(),
@@ -86,6 +86,243 @@ fn files_buttons_replace_by_id_and_run_with_the_panes_folder_and_selection() {
 	);
 	assert!(!files_button(&mut app, "probe", "missing", &files), "no such button");
 	assert!(!files_button(&mut app, "nobody", "probe", &files), "no such plugin");
+}
+
+/// A window with plugin `probe` running `entry` and notebooks opened
+/// through a real file hub. The entry's log is its window title.
+#[cfg(unix)]
+struct Notebooks {
+	app: Tern,
+	dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Notebooks {
+	/// What every entry starts with: `note(text)` appends to the log, and
+	/// `ended(name)` notes how an awaitable ended.
+	const PRELUDE: &str = r#"
+		local tern = require("tern")
+		local log = ""
+		local function note(text)
+			log ..= "[" .. text .. "]"
+			tern.chrome.refresh()
+		end
+		local function ended(name)
+			return function(_, err) note(name .. ":" .. (err or "ok")) end
+		end
+		tern.chrome.window_title(function() return log end)
+	"#;
+
+	fn new(entry: &str) -> Self {
+		use crate::view::file::tests::{hub, window_on};
+
+		let dir = tempfile::tempdir().expect("tmp");
+		let (mut app, _) = window_on(&hub(), dir.path());
+		load_entry(&mut app, dir.path(), "probe", &format!("{}{entry}", Self::PRELUDE));
+		Self { app, dir }
+	}
+
+	/// Opens `text` as notebook `name`; its block once loaded, and its file.
+	fn open(&mut self, name: &str, text: &str) -> (u64, std::path::PathBuf) {
+		use crate::{session::file::Where, view::file::tests::file_in};
+
+		let file = file_in(self.dir.path(), name, text);
+		let path = file.path.clone();
+		let nb = crate::view::notebook::open_file(&mut self.app, file, Where::Tab).expect("a block");
+		self.until("the notebook loads", |app| {
+			crate::view::notebook::api::info(app, nb).is_ok_and(|info| info.phase == "ready")
+		});
+		(nb, path)
+	}
+
+	/// Clicks `probe`'s toolbar button `id` in block `nb`.
+	fn press(&mut self, id: &str, nb: u64) {
+		let info = crate::view::notebook::api::info(&self.app, nb).expect("a notebook");
+		assert!(notebook_button(&mut self.app, "probe", id, &info), "no button {id}");
+	}
+
+	/// Runs the window until `done` holds.
+	fn until(&mut self, what: &str, done: impl Fn(&Tern) -> bool) {
+		let app = &mut self.app;
+		let deadline = Instant::now() + Duration::from_secs(30);
+		while !done(app) {
+			assert!(Instant::now() < deadline, "gave up waiting until {what}: {}", Self::log(app));
+			crate::view::file::poll(app);
+			crate::view::notebook::poll(app);
+			crate::plugins::pending::poll(app);
+			poll(app);
+			app.render();
+			std::thread::sleep(Duration::from_millis(5));
+		}
+	}
+
+	/// Runs the window until the log has `text`.
+	fn hears(&mut self, text: &str) {
+		self.until(&format!("the log has {text}"), |app| Self::log(app).contains(text));
+	}
+
+	fn log(app: &Tern) -> String {
+		app.plugins
+			.window_title(&WinInput::of(&app.session))
+			.unwrap_or_default()
+	}
+}
+
+/// A plugin exports a notebook with its unsaved edit and everything
+/// `cells` leaves out, and its save writes that, checkpoint untouched. A
+/// reload takes up what another program wrote, keeps the cells of an
+/// unchanged file, and refuses to drop unsaved changes. A save over
+/// another program's write, or of an untitled notebook, fails without
+/// asking and writes nothing.
+#[cfg(unix)]
+#[test]
+fn notebook_buttons_export_save_and_reload_without_asking() {
+	let mut t = Notebooks::new(
+		r#"
+		local function button(id, run)
+			tern.notebook.button({ id = id, title = id, run = run })
+		end
+		button("info", function(nb, cx)
+			local now = cx.notebook:info(nb.pane)
+			assert(now.pane == nb.pane and now.active == nb.active and now.host == nb.host)
+			local picked = nb.selected[1] == nb.active and #nb.selected
+			note(`{nb.phase},{nb.dirty},{nb.untitled},{picked}`)
+		end)
+		button("edit", function(nb, cx)
+			cx.notebook:edit(nb.pane, cx.notebook:cells(nb.pane)[1].id, "edited = 1")
+		end)
+		button("export", function(nb, cx)
+			cx.notebook:export(nb.pane):next(function(text)
+				local file = tern.json.decode(text)
+				local code, prose = file.cells[1], file.cells[2]
+				note(table.concat({ file.metadata.course.name, code.metadata.tags[1],
+					table.concat(code.source), prose.attachments["a.png"]["image/png"] }, "|"))
+			end)
+			cx.notebook:export(nb.pane, "python"):next(function(text)
+				note(if string.find(text, "In[ ]:", 1, true) then "script" else text)
+			end)
+			note(tostring(select(2, pcall(function() cx.notebook:export(nb.pane, "pdf") end))))
+		end)
+		button("save", function(nb, cx) cx.notebook:save(nb.pane):next(ended("save")) end)
+		button("reload", function(nb, cx) cx.notebook:reload(nb.pane):next(ended("reload")) end)
+		button("cell", function(nb, cx)
+			local cell = cx.notebook:cells(nb.pane)[1]
+			note(`cell {cell.source}`)
+		end)
+		tern.on("notebook_saved", function(ev) note("saved " .. string.match(ev.path, "[^/]+$")) end)
+		tern.on("notebook_dirty", function(ev) note(`dirty {ev.dirty}`) end)
+	"#,
+	);
+	let text = |source: &str| {
+		serde_json::json!({
+			"nbformat": 4, "nbformat_minor": 5,
+			"metadata": { "course": { "name": "stats" } },
+			"cells": [
+				{ "cell_type": "code", "id": "one", "metadata": { "tags": ["keep"] },
+					"execution_count": null, "outputs": [], "source": [source] },
+				{ "cell_type": "markdown", "id": "two", "metadata": {},
+					"attachments": { "a.png": { "image/png": "aW1n" } }, "source": ["![](a.png)"] },
+			],
+		})
+		.to_string()
+	};
+	let read = |path: &std::path::Path| std::fs::read_to_string(path).expect("the file");
+	let (nb, path) = t.open("a.ipynb", &text("first = 1"));
+	t.press("info", nb);
+	t.hears("[ready,false,false,1]");
+
+	t.press("edit", nb);
+	t.hears("[dirty true]");
+	t.press("export", nb);
+	t.hears("[stats|keep|edited = 1|aW1n]");
+	t.hears("[script]");
+	t.hears("ipynb, python, html");
+	assert!(read(&path).contains("first = 1"), "an export writes nothing");
+	t.press("reload", nb);
+	t.hears("[reload:Unsaved changes]");
+
+	t.press("save", nb);
+	t.hears("[dirty false]");
+	t.hears("[saved a.ipynb]");
+	t.hears("[save:ok]");
+	let saved = read(&path);
+	assert!(saved.contains("edited = 1") && saved.contains("stats") && saved.contains("aW1n"));
+	assert!(!t.dir.path().join(".ipynb_checkpoints").exists(), "the checkpoint is the user's");
+
+	let first = |app: &Tern| {
+		let cells = crate::view::notebook::api::cells(app, nb).expect("cells");
+		cells[0]["id"].clone()
+	};
+	let key = first(&t.app);
+	t.press("reload", nb);
+	t.hears("[reload:ok]");
+	assert_eq!(first(&t.app), key, "an unchanged file keeps its cells");
+
+	std::fs::write(&path, text("theirs = 1")).expect("another program writes");
+	t.press("reload", nb);
+	t.until("a second reload ends", |app| Notebooks::log(app).matches("[reload:ok]").count() == 2);
+	t.press("cell", nb);
+	t.hears("[cell theirs = 1]");
+
+	t.press("edit", nb);
+	std::fs::write(&path, text("again = 1")).expect("another program writes");
+	t.press("save", nb);
+	t.hears("[save:“a.ipynb” changed on disk since it was opened.]");
+	assert!(read(&path).contains("again = 1"), "their write stays");
+	let info = crate::view::notebook::api::info(&t.app, nb).expect("a notebook");
+	assert!(info.dirty, "the edit is still unsaved");
+
+	let untitled = crate::session::file::FileRef::local(t.dir.path().join("Untitled.ipynb"));
+	let nb = t
+		.app
+		.session
+		.new_untitled_notebook(untitled)
+		.expect("a block");
+	t.until("the untitled notebook shows", |app| {
+		crate::view::notebook::api::info(app, nb).is_ok_and(|info| info.phase == "ready")
+	});
+	t.press("info", nb);
+	t.hears("[ready,false,true,1]");
+	t.press("save", nb);
+	t.hears("[save:untitled notebook has no file yet]");
+	assert!(!t.dir.path().join("Untitled.ipynb").exists());
+}
+
+/// `notebook_cell_finished` says how each cell of a run ended, those an
+/// earlier error kept from running included.
+#[cfg(unix)]
+#[test]
+fn notebook_cells_the_kernel_is_done_with_reach_plugins() {
+	if stencil_notebook::python::default_for(&std::env::temp_dir(), None).is_none() {
+		stencil_trace::errln!("skipped: no Python interpreter");
+		return;
+	}
+	let mut t = Notebooks::new(
+		r#"
+		tern.notebook.button({ id = "run", title = "Run", run = function(nb, cx)
+			local at = {}
+			for i, cell in cx.notebook:cells(nb.pane) do at[cell.id] = i end
+			tern.on("notebook_cell_finished", function(ev)
+				assert(ev.pane == nb.pane)
+				note(`{at[ev.cell]} {ev.status}`)
+			end)
+			cx.notebook:run(nb.pane, { all = true }):next(ended("run"))
+		end })
+	"#,
+	);
+	let cell = |source: &str| {
+		serde_json::json!({ "cell_type": "code", "metadata": {}, "execution_count": null,
+			"outputs": [], "source": [source] })
+	};
+	let text = serde_json::json!({
+		"nbformat": 4, "nbformat_minor": 4, "metadata": {},
+		"cells": [cell("x = 1"), cell("raise ValueError(x)"), cell("x = 2")],
+	});
+	let (nb, _) = t.open("run.ipynb", &text.to_string());
+	t.press("run", nb);
+	t.hears("[1 ok]");
+	t.hears("[2 error]");
+	t.hears("[3 aborted]");
 }
 
 /// Locale callbacks get a fresh context and can replace localized

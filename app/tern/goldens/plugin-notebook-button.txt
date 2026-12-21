@@ -1,0 +1,24 @@
+# Plugin notebook button: the hello fixture's `tern.notebook.button` adds a sparkle button to the notebook toolbar,
+# before its menu. Clicking it exports the notebook with its unsaved edit and toasts how many of its cells are
+# selected. A narrow toolbar keeps it.
+ready
+plugins fixtures
+notebook fixture tour
+zoom
+notebook select 1
+notebook edit
+notebook type answer = 41 + 1\n
+notebook command
+hover .nb-plugin[data-id=snapshot]
+wait 300
+shot plugin-notebook-button-toolbar
+click .nb-plugin[data-id=snapshot]
+wait 300
+shot plugin-notebook-button
+size 620 720
+wait 300
+shot plugin-notebook-button-narrow
+size 390 844
+phone on
+wait 300
+shot plugin-notebook-button-phone

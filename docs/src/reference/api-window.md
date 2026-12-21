@@ -95,12 +95,12 @@ have ordinary plugin API capabilities.
 ## Registration
 
 Every registering member (`tern.command`, `tern.bind`, `tern.override`,
-`tern.route.*`, `tern.chrome.*`, `tern.files.button`, `tern.css`, `tern.on`,
-`tern.carly.export`, `tern.carly.context`) may be called while
-the entry loads or later, from any handler. Registrations made during a call
-take effect when the call returns: the palette rows, the keymap's plugin
-layer, the Files pane's buttons and the formatters are read again, and new
-sheets are installed. A
+`tern.route.*`, `tern.chrome.*`, `tern.files.button`, `tern.notebook.button`,
+`tern.css`, `tern.on`, `tern.carly.export`, `tern.carly.context`) may be
+called while the entry loads or later, from any handler. Registrations made
+during a call take effect when the call returns: the palette rows, the
+keymap's plugin layer, the Files pane's and notebooks' buttons and the
+formatters are read again, and new sheets are installed. A
 reload drops them all with the VM and runs the entry again.
 
 Plugins are ordered by id. "Plugin order" below means that order, and within
@@ -926,6 +926,79 @@ tern.files.button({
 })
 ```
 
+## `tern.notebook.button`
+
+```lua
+tern.notebook.button: (def: NotebookButtonDef) -> ()
+
+type NotebookButtonDef = {
+	id: string,
+	title: string,
+	icon: string?,
+	run: (notebook: NotebookInfo, cx: WindowCx) -> (),
+}
+
+type NotebookInfo = {
+	pane: number,
+	path: string,
+	host: string,
+	phase: "loading" | "ready" | "failed",
+	dirty: boolean,
+	untitled: boolean,
+	active: number?,
+	selected: { number },
+}
+```
+
+Adds a button to every notebook block's toolbar, before its menu
+([Chrome and Styling](../guides/chrome.md#notebook-toolbar-buttons)).
+Every plugin's buttons show, in plugin order, in a narrow block too. Phones
+have no notebook toolbar and don't show them.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `id` | yes | ASCII letters, digits, `_` and `-` |
+| `title` | yes | Tooltip and accessible name |
+| `icon` | no | A Tern icon name; unknown or absent shows `puzzle` |
+| `run` | yes | Runs on click with the notebook clicked in and a fresh `cx`, hook `notebook button <id>`, 50 ms |
+
+| `notebook` field | Meaning |
+| --- | --- |
+| `pane` | The block's pane id, as [`cx.notebook`](#notebook-cx) takes it |
+| `path` | Its file, absolute on its host; for an untitled notebook, only where it would go |
+| `host` | The file's host name |
+| `phase` | `ready` once its cells show; `failed` when the file couldn't be read as a notebook |
+| `dirty` | It has unsaved changes |
+| `untitled` | It was never saved: there is no file |
+| `active` | The active cell's id; `nil` without cells |
+| `selected` | The selected cells' ids in document order, the active one included |
+
+Raises ``tern.notebook.button: bad id `<id>` (letters, digits, `_` and `-`)``,
+and a conversion error when `title` is not a string or `run` is not a
+function. Registering an `id` again replaces that button in place. A
+handler error is toasted like any other hook's.
+
+Buttons render as `<button class="icon-btn nb-hb nb-plugin"
+data-plugin="<plugin>" data-id="<id>">` in the toolbar's `.nb-acts`, so
+`tern.css` can style one.
+
+```lua
+tern.notebook.button({
+	id = "publish",
+	title = "Publish notebook",
+	icon = "globe",
+	run = function(nb, cx)
+		cx.notebook:save(nb.pane):next(function(_, err, cx)
+			if err then
+				cx:toast("error", "Not published", err)
+				return
+			end
+			cx:toast("success", "Published", nb.path)
+		end)
+	end,
+})
+```
+
 ## `tern.css`
 
 ```lua
@@ -985,6 +1058,9 @@ a fresh `cx`, except `window_start`, which receives only `cx`.
 | `split_resized` | `({tab, split, ratio}, cx)`: the user moved a split (dragged or double-clicked a divider, a resize chord, or Even out splits), one event per split that changed; `split` is the split's `id` in `cx.session:layout`, `ratio` its share now; `cx.layout` calls never fire it |
 | `zoom_changed` | `({tab, zoomed}, cx)`: a tab's zoom turned on or off, whatever did it |
 | `session_ended` | `({session, name, shown}, cx)`: a session went away (closed here, elsewhere or by `tern kill session`, or ended by an `--end-on-success` block that exited 0); when it was the one shown (`shown`), the window already shows the session it showed before |
+| `notebook_saved` | `({pane, path}, cx)`: a notebook block wrote its file (a save, autosave, Save As or rename) |
+| `notebook_dirty` | `({pane, dirty}, cx)`: a notebook block began or stopped having unsaved changes; it turns clean as a save starts and dirty again if that fails |
+| `notebook_cell_finished` | `({pane, cell, status}, cx)`: the kernel was done with a cell, whoever ran it; `status` is `ok`, `error` (it raised) or `aborted` (it never ran, or the kernel died under it) |
 | `budget` | `({hook, state, ms?, paused_ms?}, cx)`: one of this plugin's own hooks paused for running over its budget (`state = "paused"`, its budget `ms`, the pause `paused_ms`) or resumed (`state = "resumed"`) |
 | `canvas_action` | `(ev: CanvasAction, cx) -> boolean?`, only for canvases owned by this plugin |
 | `canvas_resized` | `(ev: CanvasResized, cx)`: the user let go of a `split` they dragged (or reset) in a canvas this plugin owns; the canvas already keeps `ev.sizes` as the split's `sizes` ([Canvas cx](#canvas-cx)) |
@@ -2015,6 +2091,10 @@ notebook block. Notebook ids are pane ids. Cell ids are stable numeric keys from
 | Method | Result |
 | --- | --- |
 | `open(path)` | Opens beside the focused pane and returns its notebook pane id |
+| `info(nb)` | [`NotebookInfo`](#ternnotebookbutton): file, phase, unsaved changes and selected cells; answers while loading or failed too |
+| `export(nb, format?)` | `Awaitable<string>`, the whole notebook with unsaved changes: `"ipynb"` (default), `"python"` or `"html"` |
+| `save(nb)` | `Awaitable<nil>`, once the file is written; never asks |
+| `reload(nb)` | `Awaitable<nil>`, once the cells are the file's; never drops unsaved changes |
 | `cells(nb)` | All cells in document order, including full source and outputs |
 | `run(nb, {cell = id})` or `run(nb, {all = true})` | `Awaitable<{NotebookCell}>`, output snapshots in run order |
 | `add(nb, {kind, source, after?})` | New cell id; undoable; default append, `after = 0` prepends |
@@ -2028,6 +2108,19 @@ and `outputs`. Outputs retain stream text, MIME-keyed `data` and `metadata`,
 execution result `count`, display ids and complete error tracebacks. Python
 exceptions are ordinary error outputs, not await failures. Nullable returned
 values use `tern.json.null`.
+
+`export` as `"ipynb"` gives the file a save would write, with the notebook's
+and cells' metadata, tags and attachments, which `cells` leaves out; read it
+with `tern.json.decode`. `"python"` and `"html"` are what Export as writes.
+It works on untitled notebooks and on other hosts' notebooks.
+
+`save` never opens a dialog and leaves the Jupyter checkpoint alone, as
+autosave does. It fails, and the changes stay unsaved, when the notebook is
+untitled, when another program changed the file since the notebook last
+matched it, or when another view holds unsaved changes to the file. `reload`
+fails when the notebook is untitled, has unsaved changes or its file is gone,
+or after 30 seconds without an answer from its host. Reading an unchanged file
+keeps the cells and their ids. Both wait for a save already in flight.
 
 Kernel status includes `status` (`not_started`, `starting`, `idle`, `busy`,
 `dead`), `label`, `python`, `version`, `implementation`, `env`, `pid`, `waiting`,

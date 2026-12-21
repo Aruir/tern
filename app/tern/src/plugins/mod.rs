@@ -196,9 +196,9 @@ pub(crate) use window::carly::install_tasks as install_carly_tasks;
 pub(crate) use window::load_entry;
 #[cfg(native)]
 pub use window::{
-	Window, editor_hover, files_button, focused_block, load, locale_changed, notification_action,
-	override_command, palette_commands, poll, reload, reload_one, route_link, route_open,
-	run_action, set_wake, window_start,
+	Window, editor_hover, files_button, focused_block, load, locale_changed, notebook_button,
+	notification_action, override_command, palette_commands, poll, reload, reload_one, route_link,
+	route_open, run_action, set_wake, window_start,
 };
 
 /// Cancels pending exports from one cancelled Carly Lua tool.
@@ -537,6 +537,30 @@ pub enum Event {
 		/// showed before.
 		shown:   bool,
 	},
+	/// A notebook block's file was written (`notebook_saved`).
+	NotebookSaved {
+		/// The block.
+		pane: u64,
+		/// The file.
+		path: String,
+	},
+	/// A notebook block began or stopped having unsaved changes
+	/// (`notebook_dirty`).
+	NotebookDirty {
+		/// The block.
+		pane:  u64,
+		/// It has some now.
+		dirty: bool,
+	},
+	/// The kernel was done with a notebook cell (`notebook_cell_finished`).
+	NotebookCellFinished {
+		/// The block.
+		pane:   u64,
+		/// The cell's key.
+		cell:   u32,
+		/// How it ended: `ok`, `error` or `aborted`.
+		status: &'static str,
+	},
 }
 
 /// How an agent's turn ended ([`Event::AgentFinished`]).
@@ -583,6 +607,9 @@ impl Event {
 			Self::SplitResized { .. } => "split_resized",
 			Self::ZoomChanged { .. } => "zoom_changed",
 			Self::SessionEnded { .. } => "session_ended",
+			Self::NotebookSaved { .. } => "notebook_saved",
+			Self::NotebookDirty { .. } => "notebook_dirty",
+			Self::NotebookCellFinished { .. } => "notebook_cell_finished",
 		}
 	}
 }
@@ -928,10 +955,11 @@ pub fn widget_action(
 	app.session.widget_action(host, plugin, action);
 }
 
-/// A button a plugin added to the Files pane's header
-/// (`tern.files.button`).
+/// A button a plugin added to a built-in pane's own: the Files pane's
+/// header (`tern.files.button`) or the notebook blocks' toolbar
+/// (`tern.notebook.button`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FilesButton {
+pub struct PaneButton {
 	/// The plugin's id (`data-plugin` on the button).
 	pub plugin: String,
 	/// Its id within the plugin (`data-id`).
@@ -1030,6 +1058,29 @@ pub struct FilesInput {
 	pub selection: Vec<String>,
 	/// The tab shown: `files`, `changes` or `refs`.
 	pub tab:       &'static str,
+}
+
+/// A notebook block as plugins see it: what a toolbar button's handler gets
+/// and `cx.notebook:info` returns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotebookInput {
+	/// The block.
+	pub pane:     u64,
+	/// Its file, absolute on its host (an untitled one's is where it would
+	/// go).
+	pub path:     String,
+	/// The file's host (its name).
+	pub host:     String,
+	/// Where it stands: `loading`, `ready` or `failed`.
+	pub phase:    &'static str,
+	/// It has unsaved changes.
+	pub dirty:    bool,
+	/// It was never saved: no file holds it.
+	pub untitled: bool,
+	/// The active cell's key.
+	pub active:   Option<u32>,
+	/// The selected cells' keys, in document order.
+	pub selected: Vec<u32>,
 }
 
 /// Which chrome formatters the plugins registered, so the chrome builds
@@ -1418,8 +1469,13 @@ impl Window {
 	}
 
 	/// The Files pane's plugin buttons: none.
-	pub const fn files_buttons(&self) -> &[FilesButton] {
+	pub const fn files_buttons(&self) -> &[PaneButton] {
 		&[]
+	}
+
+	/// The notebook toolbars' plugin buttons: none.
+	pub const fn notebook_buttons(&self) -> Option<std::rc::Rc<[PaneButton]>> {
+		None
 	}
 }
 
@@ -1444,6 +1500,12 @@ pub const fn run_action(_: &mut Tern, _: &str) -> bool {
 /// No Files pane button runs here.
 #[cfg(wasm)]
 pub const fn files_button(_: &mut Tern, _: &str, _: &str, _: &FilesInput) -> bool {
+	false
+}
+
+/// No notebook button runs here.
+#[cfg(wasm)]
+pub const fn notebook_button(_: &mut Tern, _: &str, _: &str, _: &NotebookInput) -> bool {
 	false
 }
 

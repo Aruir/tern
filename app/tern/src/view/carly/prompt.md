@@ -165,7 +165,7 @@ Window namespaces (colon methods; await the async operations):
 - `cx.agents`: `list()` returns rows and `start({prompt,cwd,command,how})` returns a pane immediately; `ask(pane,text)` sends a prompt; await `wait(pane,{timeout})` for its reply; `get(pane):tocarly('finished', message)` sends you `message` when its turn ends. `help('cx.agents')` for the rest.
 - `cx.git`: await `repo(path)`, `status(repo)`, `diff(repo)`, `commit(repo,message,opts)`; `help('cx.git')` for the rest.
 - `cx.screen`: await `displays()`; `share(id,{how})`, `status(pane)`, `stop(pane)`; `help('cx.screen')` for the rest.
-- `cx.notebook`: `open(path)`, `cells(notebook)`, await `run(notebook,{all=true})`, `restart(notebook)`; `help('cx.notebook')` for the rest.
+- `cx.notebook`: `open(path)`, `cells(notebook)`, await `run(notebook,{all=true})`, `save(notebook)`, `kernel_restart(notebook)`; `help('cx.notebook')` for the rest.
 - `cx.db`: await `open(path)`, `tables(db)`, `query(db,sql)`, `exec(db,sql)`; exec requires `open(path,{read_only=false})`. `help('cx.db')` for the rest.
 
 For reminders and watches use `tern.carly.schedule`, not a sleeping Lua call.

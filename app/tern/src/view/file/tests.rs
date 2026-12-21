@@ -768,7 +768,7 @@ fn a_disconnected_thumbnail_wakes_files_and_completes_without_a_pane() {
 }
 
 /// A file `name` holding `text` in `dir`, by its canonical path.
-fn file_in(dir: &Path, name: &str, text: &str) -> FileRef {
+pub(crate) fn file_in(dir: &Path, name: &str, text: &str) -> FileRef {
 	let path = dir.join(name);
 	std::fs::write(&path, text).expect("fixture");
 	FileRef::local(path.canonicalize().expect("canonical"))
@@ -776,7 +776,7 @@ fn file_in(dir: &Path, name: &str, text: &str) -> FileRef {
 
 /// A window whose files on this machine go to `hub` in process, and a
 /// file block in it (on `block.md`) for documents to belong to.
-fn window_on(hub: &Arc<crate::files::hub::Hub>, dir: &Path) -> (Tern, u64) {
+pub(crate) fn window_on(hub: &Arc<crate::files::hub::Hub>, dir: &Path) -> (Tern, u64) {
 	let settings = Settings { shell: String::from("/bin/sh"), ..Settings::default() };
 	let mut app = Tern::new(Session::new(settings, dir.to_path_buf(), true));
 	app.ui.set_viewport(1280.0, 800.0, 1.0);
@@ -792,7 +792,7 @@ fn window_on(hub: &Arc<crate::files::hub::Hub>, dir: &Path) -> (Tern, u64) {
 }
 
 /// A hub without journals.
-fn hub() -> Arc<crate::files::hub::Hub> {
+pub(crate) fn hub() -> Arc<crate::files::hub::Hub> {
 	Arc::new(crate::files::hub::Hub::start(None).expect("hub"))
 }
 

@@ -1901,6 +1901,38 @@ export type FilesButtonDef = {
 	run: (files: FilesInfo, cx: WindowCx) -> (),
 }
 
+--- Window only: a notebook block as `cx.notebook:info` and a `tern.notebook.button` handler see it.
+export type NotebookInfo = {
+	--- The block's pane id, as `cx.notebook` methods take it.
+	pane: number,
+	--- Its file, absolute on its host; an untitled notebook's is only where it would go.
+	path: string,
+	--- The file's host name.
+	host: string,
+	--- `failed`: the file couldn't be read as a notebook.
+	phase: "loading" | "ready" | "failed",
+	--- It has unsaved changes.
+	dirty: boolean,
+	--- It was never saved: there is no file.
+	untitled: boolean,
+	--- The active cell's id; nil without cells.
+	active: number?,
+	--- The selected cells' ids in document order, the active one included.
+	selected: { number },
+}
+
+--- Window only: a notebook toolbar button for `tern.notebook.button`.
+export type NotebookButtonDef = {
+	--- Id within the plugin (`data-id` on the button).
+	id: string,
+	--- Tooltip and accessible name.
+	title: string,
+	--- Named icon (default and unknown: `puzzle`).
+	icon: string?,
+	--- Runs on click.
+	run: (notebook: NotebookInfo, cx: WindowCx) -> (),
+}
+
 --- Window only: a palette command for `tern.command`.
 export type CommandDef = {
 	--- Id; the action name is `plugin.<plugin>.<id>`.
@@ -2130,6 +2162,33 @@ export type SessionEndedEvent = {
 	name: string,
 	--- This window showed it when it ended.
 	shown: boolean,
+}
+
+--- Window only: `notebook_saved` payload: a notebook block wrote its file (a save, autosave, Save As or rename).
+export type NotebookSavedEvent = {
+	--- The notebook's pane id.
+	pane: number,
+	--- The file written, absolute on its host.
+	path: string,
+}
+
+--- Window only: `notebook_dirty` payload: a notebook block began or stopped having unsaved changes. It turns clean
+--- as a save starts and dirty again if that fails; `notebook_saved` says the file was written.
+export type NotebookDirtyEvent = {
+	--- The notebook's pane id.
+	pane: number,
+	--- It has unsaved changes now.
+	dirty: boolean,
+}
+
+--- Window only: `notebook_cell_finished` payload: the kernel was done with a cell, whoever ran it.
+export type NotebookCellFinishedEvent = {
+	--- The notebook's pane id.
+	pane: number,
+	--- The cell's id, as `cx.notebook:cells` gives it.
+	cell: number,
+	--- `error`: it raised; `aborted`: it never ran, or the kernel died under it.
+	status: "ok" | "error" | "aborted",
 }
 
 --- Window only: `budget` payload: one of this plugin's own hooks paused for running over its budget, or resumed.
@@ -2660,10 +2719,22 @@ export type NotebookKernel = {
 	input: { prompt: string, password: boolean }?,
 }
 
---- Window only: notebooks, undoable cell edits and asynchronous Python execution.
+--- Window only: notebooks, their files, undoable cell edits and asynchronous Python execution.
 declare extern type NotebookCx with
 	--- Opens the path beside the focused pane; returns its notebook pane id.
 	function open(self, path: string): number
+	--- Where the notebook stands: file, unsaved changes, selection. Answers while it loads or failed to.
+	function info(self, nb: number): NotebookInfo
+	--- The whole notebook as text, unsaved changes included: `"ipynb"` (default) is the file a save would write,
+	--- with all metadata, tags and attachments; `"python"` and `"html"` are what Export as writes.
+	function export(self, nb: number, format: ("ipynb" | "python" | "html")?): Awaitable<string>
+	--- Saves to the notebook's file without asking anything or touching its checkpoint; resolves once written.
+	--- Fails, keeping the changes unsaved, when it is untitled, changed on disk since it was opened, or has unsaved
+	--- changes in another view.
+	function save(self, nb: number): Awaitable<nil>
+	--- Reads the file again and resolves once the cells are the disk's (new ids unless nothing changed). Fails
+	--- when untitled or gone from disk, and rather than drop unsaved changes.
+	function reload(self, nb: number): Awaitable<nil>
 	--- All loaded cells in document order, including complete source and outputs.
 	function cells(self, nb: number): { NotebookCell }
 	--- Runs exactly one stable cell id or all=true; awaits full output snapshots in run order.
@@ -3218,8 +3289,10 @@ declare tern: {
 	--- Window: `window_start(cx: WindowCx)` and `(ev, cx: WindowCx)`
 	--- for `focus`, `pane_created`, `pane_closed` (PaneLifecycleEvent), `tab_created`, `tab_closed` (TabEvent), `command_started`, `command_finished`, `cwd`,
 	--- `title`, `agent_finished`, `agent_state` (AgentStateEvent), `float_moved` (FloatMovedEvent), `split_resized`
-	--- (SplitResizedEvent), `zoom_changed` (ZoomChangedEvent), `session_ended` (SessionEndedEvent), `budget`
-	--- (BudgetEvent), `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy consumes the owner's click),
+	--- (SplitResizedEvent), `zoom_changed` (ZoomChangedEvent), `session_ended` (SessionEndedEvent), `notebook_saved`
+	--- (NotebookSavedEvent), `notebook_dirty` (NotebookDirtyEvent), `notebook_cell_finished`
+	--- (NotebookCellFinishedEvent), `budget` (BudgetEvent),
+	--- `canvas_action(ev: CanvasAction, cx) -> boolean?` (truthy consumes the owner's click),
 	--- `canvas_resized` (CanvasResized; every owner handler runs),
 	--- `widget_action(ev: WidgetActionEvent, cx) -> boolean?` (truthy takes the click; none toasts),
 	--- `annotation(ev: AnnotationEvent, cx) -> boolean?` (one of this plugin's `cx.session:annotate` notes clicked,
@@ -3292,6 +3365,15 @@ declare tern: {
 		--- a click runs `run` with the pane's folder and selection (hook `files button <id>`, 50 ms). Registering an
 		--- `id` again replaces that button in place. Raises ``tern.files.button: bad id `<id>` ``.
 		button: (def: FilesButtonDef) -> (),
+	},
+
+	--- Window only: the notebook blocks.
+	notebook: {
+		--- Window only: adds a button to every notebook block's toolbar, before its menu
+		--- (`.nb-plugin[data-plugin][data-id]`); a click runs `run` with that block (hook `notebook button <id>`,
+		--- 50 ms). Phones have no toolbar and don't show it. Registering an `id` again replaces that button in
+		--- place. Raises ``tern.notebook.button: bad id `<id>` ``.
+		button: (def: NotebookButtonDef) -> (),
 	},
 
 	--- Window only: installs global CSS as sheet `plugin:local:<id>:<name>`, replacing an earlier one of that name.

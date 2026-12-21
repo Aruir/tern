@@ -1344,4 +1344,4 @@ pub(super) fn document_symbols(app: &Tern, id: u64) -> Vec<outline::DocumentSymb
 }
 
 #[cfg(all(test, unix))]
-mod tests;
+pub(crate) mod tests;

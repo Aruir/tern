@@ -1331,7 +1331,10 @@ fn deliver(app: &mut Tern, events: &[Event]) {
 			Event::FloatMoved { .. }
 			| Event::SplitResized { .. }
 			| Event::ZoomChanged { .. }
-			| Event::SessionEnded { .. } => continue,
+			| Event::SessionEnded { .. }
+			| Event::NotebookSaved { .. }
+			| Event::NotebookDirty { .. }
+			| Event::NotebookCellFinished { .. } => continue,
 		};
 		payload["ev"] = json!(event.name());
 		let tasks: Vec<_> = store(app)

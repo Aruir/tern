@@ -30,8 +30,9 @@ use crate::{
 		client::Client,
 		notebook::{NotebookReply, NotebookRequest},
 	},
-	files::wire::EntryKind,
+	files::wire::{self, EntryKind},
 	notebook::checkpoint,
+	plugins::Event as PluginEvent,
 	session::{
 		Pane,
 		file::{FileRef, Where},
@@ -114,6 +115,9 @@ struct Saving {
 	json:  String,
 	/// What it does besides.
 	again: Again,
+	/// Who takes how it ended ([`save_unasked`]) instead of the user being
+	/// asked or told.
+	done:  Option<flume::Sender<Result<(), String>>>,
 }
 
 /// What a close question goes on with.
@@ -188,11 +192,18 @@ pub fn has_checkpoint(app: &Tern, id: u64) -> bool {
 }
 
 /// Whether a save of block `id` is in flight.
-fn saving(app: &Tern, id: u64) -> bool {
+pub fn saving(app: &Tern, id: u64) -> bool {
 	app.stage
 		.registered::<crate::view::notebook::NotebookView>(id)
 		.and_then(|v| v.file.as_ref())
 		.is_some_and(|f| f.saving.is_some())
+}
+
+/// Whether block `id` has unsaved changes.
+fn is_dirty(app: &Tern, id: u64) -> bool {
+	app.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.is_some_and(super::NotebookView::dirty)
 }
 
 /// Block `id`'s document on `file`, opened unless it is open.
@@ -340,7 +351,7 @@ pub fn retry(app: &mut Tern, id: u64) {
 
 /// The notebook to write for block `id`: its cells, with the kernel's
 /// `language_info` and a `kernelspec` when it ran.
-fn notebook_of(app: &Tern, id: u64) -> Option<Notebook> {
+pub fn notebook_of(app: &Tern, id: u64) -> Option<Notebook> {
 	let view = app
 		.stage
 		.registered::<crate::view::notebook::NotebookView>(id)?;
@@ -382,18 +393,7 @@ pub fn save(app: &mut Tern, id: u64, checkpoint_too: bool) {
 		return;
 	};
 	let again = Again { checkpoint: checkpoint_too, to: None, rename: None };
-	// Another window typing into the file (a text block on it): its
-	// unsaved text is never merged with this JSON unasked.
-	let theirs = file::document(app, f.handle).is_some_and(|state| {
-		!state.clean
-			&& state.text.as_ref().is_some_and(|text| {
-				[&f.text, &f.replaced]
-					.into_iter()
-					.flatten()
-					.all(|ours| *text != ours.as_str())
-			})
-	});
-	if theirs {
+	if held_elsewhere(app, f) {
 		ask_overwrite(
 			app,
 			id,
@@ -403,13 +403,162 @@ pub fn save(app: &mut Tern, id: u64, checkpoint_too: bool) {
 		);
 		return;
 	}
-	write(app, id, again, None);
+	write(app, id, again, None, None);
+}
+
+/// Whether another window typed into `f`'s document (a text block on it):
+/// its unsaved text is never merged with this block's JSON unasked.
+fn held_elsewhere(app: &Tern, f: &File) -> bool {
+	file::document(app, f.handle).is_some_and(|state| {
+		!state.clean
+			&& state.text.as_ref().is_some_and(|text| {
+				[&f.text, &f.replaced]
+					.into_iter()
+					.flatten()
+					.all(|ours| *text != ours.as_str())
+			})
+	})
+}
+
+/// `what` happened to block `id`'s file, as a sentence naming it.
+fn about(app: &Tern, id: u64, what: &str) -> String {
+	tr!(
+		"blocks.notebook.name_what",
+		name = stencil_i18n::Arg::display(&name_of(app, id)),
+		what = stencil_i18n::Arg::display(&what)
+	)
+}
+
+/// Block `id`'s file, open for a plugin to save or read again.
+///
+/// # Errors
+///
+/// The notebook is untitled or not loaded, or another view holds unsaved
+/// changes to the file.
+#[cfg(native)]
+fn own_file(app: &Tern, id: u64) -> Result<&File, String> {
+	if app
+		.session
+		.pane(id)
+		.and_then(Pane::notebook)
+		.is_some_and(|b| b.untitled)
+	{
+		return Err(tr!("blocks.notebook.untitled_notebook_has_no_file_yet").into_owned());
+	}
+	let f = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id)
+		.filter(|v| v.phase == Phase::Ready)
+		.and_then(|v| v.file.as_ref())
+		.ok_or_else(|| tr!("blocks.notebook.notebook_is_still_loading").into_owned())?;
+	if held_elsewhere(app, f) {
+		return Err(about(
+			app,
+			id,
+			&tr!("blocks.notebook.has_unsaved_changes_in_another_view_of_it"),
+		));
+	}
+	Ok(f)
+}
+
+/// Saves block `id` for a plugin, as autosave does (no checkpoint) but
+/// asking and toasting nothing: how it ends comes through the receiver,
+/// which disconnects when the block goes first. The caller waits out a save
+/// already in flight ([`saving`]).
+///
+/// # Errors
+///
+/// As [`own_file`]; the receiver gets a change on disk since the notebook
+/// last matched it, or why the file couldn't be written.
+#[cfg(native)]
+pub fn save_unasked(
+	app: &mut Tern,
+	id: u64,
+) -> Result<flume::Receiver<Result<(), String>>, String> {
+	let f = own_file(app, id)?;
+	// The hub may have followed an outside change while the notebook kept
+	// its edits. Its base then no longer describes the notebook's version.
+	if let Some(state) = file::document(app, f.handle)
+		&& (state.missing
+			|| (state.clean
+				&& state
+					.text
+					.as_ref()
+					.zip(f.text.as_ref())
+					.is_some_and(|(text, ours)| *text != ours.as_str())))
+	{
+		return Err(about(app, id, &tr!("blocks.notebook.changed_on_disk_since_it_was_opened")));
+	}
+	let (tx, rx) = flume::bounded(1);
+	write(app, id, Again { checkpoint: false, to: None, rename: None }, None, Some(tx));
+	Ok(rx)
+}
+
+/// Has block `id`'s hub read the file again for a plugin: a clean notebook
+/// takes up what it finds ([`poll_disk`]). Returns the document's
+/// `disk_seq` before, for [`reread`].
+///
+/// # Errors
+///
+/// As [`own_file`], the notebook has unsaved changes, or its file is gone.
+#[cfg(native)]
+pub fn reload_unasked(app: &mut Tern, id: u64) -> Result<u64, String> {
+	let handle = own_file(app, id)?.handle;
+	if is_dirty(app, id) {
+		return Err(tr!("blocks.notebook.unsaved_changes").into_owned());
+	}
+	let state = file::document(app, handle)
+		.ok_or_else(|| tr!("blocks.notebook.no_notebook_in_that_block").into_owned())?;
+	if state.missing {
+		return Err(wire::Error::NotFound.to_string());
+	}
+	file::revert_document(app, handle);
+	Ok(state.disk_seq)
+}
+
+/// How block `id`'s [`reload_unasked`] past `disk_seq` `since` went, once
+/// the notebook shows what the disk held.
+#[cfg(native)]
+pub fn reread(app: &Tern, id: u64, since: u64) -> Option<Result<(), String>> {
+	let view = app
+		.stage
+		.registered::<crate::view::notebook::NotebookView>(id);
+	let Some((view, f)) = view.and_then(|v| Some((v, v.file.as_ref()?))) else {
+		return Some(Err(tr!("blocks.notebook.no_notebook_in_that_block").into_owned()));
+	};
+	match &view.phase {
+		Phase::Loading => return None,
+		Phase::Failed(message) => return Some(Err(message.clone())),
+		Phase::Ready => {},
+	}
+	let state = file::document(app, f.handle)?;
+	if held_elsewhere(app, f) {
+		return Some(Err(about(
+			app,
+			id,
+			&tr!("blocks.notebook.has_unsaved_changes_in_another_view_of_it"),
+		)));
+	}
+	if state.missing {
+		return Some(Err(wire::Error::NotFound.to_string()));
+	}
+	// Edited meanwhile: the edits stay, and the user is asked.
+	if view.dirty() {
+		return Some(Err(tr!("blocks.notebook.unsaved_changes").into_owned()));
+	}
+	(state.disk_seq != since && state.disk_seq == f.disk_seq).then_some(Ok(()))
 }
 
 /// Writes block `id`'s notebook to its document and saves it (over the
 /// disk content hash `over`); [`poll_file`] takes how it went. Whether
 /// the save started.
-fn write(app: &mut Tern, id: u64, again: Again, over: Option<u64>) -> bool {
+fn write(
+	app: &mut Tern,
+	id: u64,
+	again: Again,
+	over: Option<u64>,
+	done: Option<flume::Sender<Result<(), String>>>,
+) -> bool {
 	let Some(nb) = notebook_of(app, id) else {
 		return false;
 	};
@@ -436,7 +585,7 @@ fn write(app: &mut Tern, id: u64, again: Again, over: Option<u64>) -> bool {
 		}
 		view.autosave_at = None;
 		if let Some(f) = &mut view.file {
-			f.saving = Some(Saving { json, again });
+			f.saving = Some(Saving { json, again, done });
 		}
 	}
 	app.render();
@@ -454,7 +603,7 @@ fn saved(app: &mut Tern, id: u64, state: SaveState) {
 	let Some(f) = &mut view.file else {
 		return;
 	};
-	let Some(Saving { json, again }) = f.saving.take() else {
+	let Some(Saving { json, again, done }) = f.saving.take() else {
 		return;
 	};
 	let h = f.handle;
@@ -482,13 +631,24 @@ fn saved(app: &mut Tern, id: u64, state: SaveState) {
 				f.text = Some(json);
 			}
 			tracing::info!(id, path = %target.path.display(), checkpoint = again.checkpoint, "notebook saved");
+			super::tell_plugins(app, PluginEvent::NotebookSaved {
+				pane: id,
+				path: target.path.to_string_lossy().into_owned(),
+			});
 			if let Some(to) = again.to {
 				moved(app, id, to, again.rename);
+			}
+			if let Some(done) = done {
+				let _ = done.send(Ok(()));
 			}
 		},
 		SaveState::Failed(message) => {
 			unsaved(app, id, json);
 			tracing::warn!(id, error = %message, "notebook save failed");
+			if let Some(done) = done {
+				let _ = done.send(Err(message));
+				return;
+			}
 			stencil_kit::toast_level(
 				&mut app.ui,
 				ToastLevel::Error,
@@ -498,13 +658,12 @@ fn saved(app: &mut Tern, id: u64, state: SaveState) {
 		},
 		SaveState::Changed(disk) => {
 			unsaved(app, id, json);
-			ask_overwrite(
-				app,
-				id,
-				again,
-				Some(disk.hash),
-				&tr!("blocks.notebook.changed_on_disk_since_it_was_opened"),
-			);
+			let what = tr!("blocks.notebook.changed_on_disk_since_it_was_opened");
+			if let Some(done) = done {
+				let _ = done.send(Err(about(app, id, &what)));
+				return;
+			}
+			ask_overwrite(app, id, again, Some(disk.hash), &what);
 		},
 		SaveState::Idle | SaveState::Saving => {},
 	}
@@ -738,15 +897,10 @@ fn poll_checkpoint(app: &mut Tern, id: u64) -> bool {
 /// The file changed on disk, or holds another view's unsaved changes
 /// (`what` says which), before a save: Overwrite / Reload / Cancel.
 fn ask_overwrite(app: &mut Tern, id: u64, again: Again, over: Option<u64>, what: &str) {
-	let name = name_of(app, id);
 	let message = MessageBox {
 		kind:     MessageKind::Warning,
 		title:    Some(tr!("blocks.notebook.file_changed_on_disk").into_owned()),
-		message:  tr!(
-			"blocks.notebook.name_what",
-			name = stencil_i18n::Arg::display(&name),
-			what = stencil_i18n::Arg::display(&what)
-		),
+		message:  about(app, id, what),
 		detail:   Some(
 			tr!("blocks.notebook.overwriting_replaces_what_the_other_program_wrote_reloading_drops")
 				.into_owned(),
@@ -849,7 +1003,7 @@ fn save_as(app: &mut Tern, id: u64, path: &Path, rename: bool) {
 		}
 	}
 	let rename = (rename && !untitled && old.path != path).then_some(old);
-	write(app, id, Again { checkpoint: true, to: Some(path), rename }, None);
+	write(app, id, Again { checkpoint: true, to: Some(path), rename }, None, None);
 }
 
 /// Revert to checkpoint…: asks first.
@@ -966,11 +1120,7 @@ fn poll_revert(app: &mut Tern, id: u64) -> bool {
 
 /// Reload from disk: asks first while there are unsaved changes.
 pub fn ask_reload(app: &mut Tern, id: u64) {
-	if !app
-		.stage
-		.registered::<crate::view::notebook::NotebookView>(id)
-		.is_some_and(super::NotebookView::dirty)
-	{
+	if !is_dirty(app, id) {
 		reload(app, id);
 		return;
 	}
@@ -1473,7 +1623,7 @@ fn answer_close(app: &mut Tern, blocks: &[u64], then: Then, button: usize) {
 				return;
 			}
 			let again = Again { checkpoint: true, to: None, rename: None };
-			if !write(app, id, again, None) {
+			if !write(app, id, again, None, None) {
 				return;
 			}
 			saves.push(id);
@@ -1571,7 +1721,7 @@ fn answer(app: &mut Tern, ask: Ask, result: &DialogResult) {
 		},
 		(Ask::Overwrite(block, again, over), DialogResult::Message { button, .. }) => match button {
 			0 => {
-				write(app, block, again, over);
+				write(app, block, again, over, None);
 			},
 			1 => reload(app, block),
 			_ => {},

@@ -74,6 +74,7 @@ serves both entries.
 | `tern.chrome.program_icon` | no | yes | [Window](api-window.md#ternchromeprogram_icon) |
 | `tern.chrome.widget` | yes | yes | [Host](api-host.md#ternchromewidget), [Window](api-window.md#ternchromewidget) |
 | `tern.files.button` | no | yes | [Window](api-window.md#ternfilesbutton) |
+| `tern.notebook.button` | no | yes | [Window](api-window.md#ternnotebookbutton) |
 | `tern.css` | no | yes | [Window](api-window.md#terncss) |
 
 `tern.on` exists in both contexts with different event sets; an event name

@@ -1,12 +1,13 @@
-//! Notebook cells and kernel execution shared by plugins and Carly.
+//! Notebook cells, files and kernel execution shared by plugins and Carly.
 
 use mlua::{Table, UserData, UserDataMethods};
 use tern_plugins::api::json;
 
 use super::{Shared, app_id, borrow, lua_id};
 use crate::{
+	plugins::window::notebook_table,
 	session::file::{FileRef, Where},
-	view::notebook,
+	view::notebook::{self, api::Format},
 };
 
 /// A scoped window's notebook operations, exposed as `cx.notebook`.
@@ -27,6 +28,34 @@ impl UserData for NotebookCx<'_> {
 				)
 			})?;
 			Ok(lua_id(id))
+		});
+		methods.add_method("info", |lua, cx, nb: i64| {
+			let app = borrow(&cx.app)?;
+			let info = notebook::api::info(&app, app_id(nb)).map_err(mlua::Error::runtime)?;
+			notebook_table(lua, &info)
+		});
+		methods.add_method("export", |lua, cx, (nb, format): (i64, Option<String>)| {
+			let format = match format.as_deref() {
+				None | Some("ipynb") => Format::Ipynb,
+				Some("python") => Format::Python,
+				Some("html") => Format::Html,
+				Some(_) => {
+					return Err(mlua::Error::runtime(
+						stencil_i18n::tr!("cli.plugins_cx_notebook.export_formats_ipynb_python_html")
+							.into_owned(),
+					));
+				},
+			};
+			let mut app = borrow(&cx.app)?;
+			notebook::api::export(lua, &mut app, app_id(nb), format)
+		});
+		methods.add_method("save", |lua, cx, nb: i64| {
+			let mut app = borrow(&cx.app)?;
+			notebook::api::save(lua, &mut app, app_id(nb))
+		});
+		methods.add_method("reload", |lua, cx, nb: i64| {
+			let mut app = borrow(&cx.app)?;
+			notebook::api::reload(lua, &mut app, app_id(nb))
 		});
 		methods.add_method("cells", |lua, cx, nb: i64| {
 			let app = borrow(&cx.app)?;

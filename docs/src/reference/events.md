@@ -313,6 +313,9 @@ ends that happened meanwhile (at most 64 per plugin). The payload:
 | `split_resized` | `(ev, cx)` | `{tab: number, split: number, ratio: number}` |
 | `zoom_changed` | `(ev, cx)` | `{tab: number, zoomed: boolean}` |
 | `session_ended` | `(ev, cx)` | `{session: number, name: string, shown: boolean}` |
+| `notebook_saved` | `(ev, cx)` | `{pane: number, path: string}` |
+| `notebook_dirty` | `(ev, cx)` | `{pane: number, dirty: boolean}` |
+| `notebook_cell_finished` | `(ev, cx)` | `{pane: number, cell: number, status: "ok" \| "error" \| "aborted"}` |
 | `budget` | `(ev, cx)` | `{hook: string, state: "paused" \| "resumed", ms: number?, paused_ms: number?}` |
 | `canvas_action` | `(ev, cx) -> boolean?` | `CanvasAction`: `{pane, owner, act, node, item?, value?, mods?, text?, title?, about?}` |
 | `canvas_resized` | `(ev, cx)` | `CanvasResized`: `{pane, owner, node, sizes}` |
@@ -493,6 +496,38 @@ handler runs.
 | `session` | The session's id, as `cx.session:sessions()` gave it |
 | `name` | Its name |
 | `shown` | The window showed it when it ended |
+
+### `notebook_saved`
+
+A notebook block wrote its file: a save by the user or a plugin, autosave,
+Save As or a rename.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The notebook block |
+| `path` | The file written, absolute on its host |
+
+### `notebook_dirty`
+
+A notebook block began or stopped having unsaved changes. It turns clean as a
+save starts, and dirty again if the save fails; `notebook_saved` says the
+file was written.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The notebook block |
+| `dirty` | `true` when it has unsaved changes now |
+
+### `notebook_cell_finished`
+
+The kernel was done with a cell, whoever ran it: once per cell of a run, in
+the order they finish.
+
+| Field | Meaning |
+| --- | --- |
+| `pane` | The notebook block |
+| `cell` | The cell's id, as [`cx.notebook:cells`](api-window.md#notebook-cx) gives it |
+| `status` | `"ok"`, `"error"` when it raised, or `"aborted"` when it never ran (an earlier cell failed) or the kernel died under it |
 
 ### `budget`
 

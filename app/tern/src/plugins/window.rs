@@ -38,9 +38,9 @@ use tern_plugins::{
 };
 
 use super::{
-	Command, Decision, EditorHover, Event, FilesButton, FilesInput, Formatters, LinkRequest,
-	OpenRequest, PaneInput, PluginKeys, Segment, StatusSource, TabInput, WidgetDecl, WinInput, cx,
-	ops::lua_id,
+	Command, Decision, EditorHover, Event, FilesInput, Formatters, LinkRequest, NotebookInput,
+	OpenRequest, PaneButton, PaneInput, PluginKeys, Segment, StatusSource, TabInput, WidgetDecl,
+	WinInput, cx, ops::lua_id,
 };
 use crate::{session::Toast, view::Tern};
 
@@ -56,7 +56,7 @@ const CALL: Duration = Context::Window.budget();
 /// Most inputs a formatter's cache keeps before it starts over.
 const CACHE_MAX: usize = 256;
 /// The `tern.on` names the window context knows.
-const EVENTS: [&str; 26] = [
+const EVENTS: [&str; 29] = [
 	"window_start",
 	"locale",
 	"canvas_action",
@@ -81,6 +81,9 @@ const EVENTS: [&str; 26] = [
 	"split_resized",
 	"zoom_changed",
 	"session_ended",
+	"notebook_saved",
+	"notebook_dirty",
+	"notebook_cell_finished",
 	"process_exit",
 	"unload",
 ];
@@ -161,7 +164,9 @@ struct Contributions {
 	/// The plugins' palette rows (shared with [`with`]'s placeholder).
 	commands:      Rc<[Command]>,
 	/// The plugins' Files pane header buttons.
-	files:         Vec<FilesButton>,
+	files:         Vec<PaneButton>,
+	/// The plugins' notebook toolbar buttons, readable during callbacks.
+	notebook:      Option<Rc<[PaneButton]>>,
 	/// Which chrome formatters exist.
 	formatters:    Formatters,
 	/// `tern.chrome.program_icon` choices, the first plugin's for a key
@@ -274,6 +279,8 @@ struct Handlers {
 	program_icons: Vec<(String, tern_icons::Icon)>,
 	/// `tern.files.button` buttons.
 	files:         Vec<ButtonDef>,
+	/// `tern.notebook.button` buttons.
+	notebook:      Vec<ButtonDef>,
 	/// `tern.on`: event name, handler.
 	events:        Vec<(String, Function)>,
 	/// Carly's documented exports.
@@ -336,7 +343,7 @@ struct WidgetViews {
 	panes: HashMap<PaneInput, HashMap<usize, Option<WidgetView>>>,
 }
 
-/// A `tern.files.button` button.
+/// A `tern.files.button` or `tern.notebook.button` button.
 struct ButtonDef {
 	/// Its id within the plugin.
 	id:    String,
@@ -346,6 +353,18 @@ struct ButtonDef {
 	icon:  String,
 	/// What a click runs.
 	run:   Function,
+}
+
+impl ButtonDef {
+	/// The button as plugin `plugin`'s, for the pane showing it.
+	fn shown(&self, plugin: &str) -> PaneButton {
+		PaneButton {
+			plugin: plugin.to_owned(),
+			id:     self.id.clone(),
+			title:  self.title.clone(),
+			icon:   self.icon.clone(),
+		}
+	}
 }
 
 impl Window {
@@ -371,8 +390,13 @@ impl Window {
 	}
 
 	/// The plugins' Files pane header buttons, in plugin order.
-	pub fn files_buttons(&self) -> &[FilesButton] {
+	pub fn files_buttons(&self) -> &[PaneButton] {
 		&self.contrib.files
+	}
+
+	/// The plugins' notebook toolbar buttons, in plugin order.
+	pub fn notebook_buttons(&self) -> Option<Rc<[PaneButton]>> {
+		self.contrib.notebook.clone()
 	}
 
 	/// Whether a plugin listens to `editor_hover` (file editors then report
@@ -620,6 +644,7 @@ impl Window {
 	fn rebuild(&mut self) {
 		self.contrib = Contributions::default();
 		let (mut keys, mut commands) = (PluginKeys::default(), Vec::new());
+		let mut notebook = Vec::new();
 		for p in &self.registry.plugins {
 			let mut h = p.handlers.borrow_mut();
 			h.changed = false;
@@ -640,12 +665,8 @@ impl Window {
 			self
 				.contrib
 				.files
-				.extend(h.files.iter().map(|b| FilesButton {
-					plugin: p.vm.id().to_owned(),
-					id:     b.id.clone(),
-					title:  b.title.clone(),
-					icon:   b.icon.clone(),
-				}));
+				.extend(h.files.iter().map(|b| b.shown(id)));
+			notebook.extend(h.notebook.iter().map(|b| b.shown(id)));
 			self.contrib.editor_hover |= h.events.iter().any(|(e, _)| e == "editor_hover");
 			self.contrib.formatters.tab |= h.tab_title.is_some();
 			self.contrib.formatters.window |= h.window_title.is_some();
@@ -670,6 +691,7 @@ impl Window {
 		}
 		self.contrib.keys = Rc::new(keys);
 		self.contrib.commands = commands.into();
+		self.contrib.notebook = (!notebook.is_empty()).then(|| notebook.into());
 		self.registry.version += 1;
 		self.chrome.forget();
 	}
@@ -992,34 +1014,8 @@ fn install(
 	)?;
 	tern.set("chrome", chrome)?;
 
-	let files = lua.create_table()?;
-	let h = Rc::clone(handlers);
-	files.set(
-		"button",
-		lua.create_function(move |_, def: Table| {
-			let id: String = def.get("id")?;
-			if !valid_name(&id) {
-				return Err(mlua::Error::runtime(stencil_i18n::tr!(
-					"cli.plugins_window.tern_files_button_bad_id_letters_digits",
-					id = stencil_i18n::Arg::display(&id),
-				)));
-			}
-			let icon = def
-				.get::<Option<String>>("icon")?
-				.and_then(|i| tern_surface::icons::named(&i))
-				.map_or("puzzle", |i| i.name())
-				.to_owned();
-			let button = ButtonDef { title: def.get("title")?, icon, run: def.get("run")?, id };
-			let mut h = h.borrow_mut();
-			match h.files.iter_mut().find(|b| b.id == button.id) {
-				Some(old) => *old = button,
-				None => h.files.push(button),
-			}
-			h.changed = true;
-			Ok(())
-		})?,
-	)?;
-	tern.set("files", files)?;
+	tern.set("files", button_api(lua, handlers, "tern.files.button", |h| &mut h.files)?)?;
+	tern.set("notebook", button_api(lua, handlers, "tern.notebook.button", |h| &mut h.notebook)?)?;
 
 	let h = Rc::clone(handlers);
 	tern.set(
@@ -1054,6 +1050,46 @@ fn install(
 		})?,
 	)?;
 	Ok(())
+}
+
+/// A table whose `button` registers a button (or replaces the one of its
+/// id) in the handlers' `list`; `api` names the call in errors.
+fn button_api(
+	lua: &Lua,
+	handlers: &Rc<RefCell<Handlers>>,
+	api: &'static str,
+	list: fn(&mut Handlers) -> &mut Vec<ButtonDef>,
+) -> mlua::Result<Table> {
+	let table = lua.create_table()?;
+	let h = Rc::clone(handlers);
+	table.set(
+		"button",
+		lua.create_function(move |_, def: Table| {
+			let id: String = def.get("id")?;
+			if !valid_name(&id) {
+				return Err(mlua::Error::runtime(stencil_i18n::tr!(
+					"cli.plugins_window.button_bad_id_letters_digits",
+					api = api,
+					id = stencil_i18n::Arg::display(&id),
+				)));
+			}
+			let icon = def
+				.get::<Option<String>>("icon")?
+				.and_then(|i| tern_surface::icons::named(&i))
+				.map_or("puzzle", |i| i.name())
+				.to_owned();
+			let button = ButtonDef { title: def.get("title")?, icon, run: def.get("run")?, id };
+			let mut h = h.borrow_mut();
+			let buttons = list(&mut h);
+			match buttons.iter_mut().find(|b| b.id == button.id) {
+				Some(old) => *old = button,
+				None => buttons.push(button),
+			}
+			h.changed = true;
+			Ok(())
+		})?,
+	)?;
+	Ok(table)
 }
 
 /// Whether `name` is a command id or sheet name: ASCII letters, digits,
@@ -1280,6 +1316,19 @@ fn event_table(lua: &Lua, event: &Event) -> mlua::Result<Table> {
 			t.set("name", name.as_str())?;
 			t.set("shown", *shown)?;
 		},
+		Event::NotebookSaved { pane, path } => {
+			t.set("pane", lua_id(*pane))?;
+			t.set("path", path.as_str())?;
+		},
+		Event::NotebookDirty { pane, dirty } => {
+			t.set("pane", lua_id(*pane))?;
+			t.set("dirty", *dirty)?;
+		},
+		Event::NotebookCellFinished { pane, cell, status } => {
+			t.set("pane", lua_id(*pane))?;
+			t.set("cell", *cell)?;
+			t.set("status", *status)?;
+		},
 	}
 	Ok(t)
 }
@@ -1441,6 +1490,10 @@ fn with_inner<R>(app: &mut Tern, render: bool, f: impl FnOnce(&mut Window, &mut 
 	// them); running one waits for the call to return ([`run_action`]).
 	app.plugins.contrib.keys = Rc::clone(&window.contrib.keys);
 	app.plugins.contrib.commands = Rc::clone(&window.contrib.commands);
+	app.plugins
+		.contrib
+		.notebook
+		.clone_from(&window.contrib.notebook);
 	let (version, toasts) = (app.session.version, app.session.out.toasts_queued());
 	let out = f(&mut window, app);
 	let inner = std::mem::replace(&mut app.plugins, window);
@@ -1521,11 +1574,11 @@ fn settle(app: &mut Tern) {
 	}
 	if changed {
 		let hover = app.plugins.contrib.editor_hover;
+		let notebook = app.plugins.notebook_buttons();
 		app.plugins.rebuild();
 		app.plugins.chrome.redraw = true;
 		crate::view::keys::apply(app);
-		// The file editors start or stop reporting the pointer.
-		if app.plugins.contrib.editor_hover != hover {
+		if app.plugins.contrib.editor_hover != hover || app.plugins.contrib.notebook != notebook {
 			app.render();
 		}
 	}
@@ -1915,30 +1968,62 @@ pub fn run_action(app: &mut Tern, name: &str) -> bool {
 /// with the pane as `files` and a fresh `cx`. False when no loaded plugin
 /// has it.
 pub fn files_button(app: &mut Tern, plugin: &str, id: &str, files: &FilesInput) -> bool {
+	let hook =
+		stencil_i18n::tr!("cli.plugins_window.files_button", id = stencil_i18n::Arg::display(&id),);
+	press(app, plugin, id, &hook, |h| &h.files, |lua| files_table(lua, files))
+}
+
+/// Runs plugin `plugin`'s notebook toolbar button `id`
+/// (`tern.notebook.button`) with the block as `notebook` and a fresh `cx`.
+/// False when no loaded plugin has it.
+pub fn notebook_button(app: &mut Tern, plugin: &str, id: &str, notebook: &NotebookInput) -> bool {
+	let hook = stencil_i18n::tr!(
+		"cli.plugins_window.notebook_button",
+		id = stencil_i18n::Arg::display(&id),
+	);
+	press(app, plugin, id, &hook, |h| &h.notebook, |lua| notebook_table(lua, notebook))
+}
+
+/// Runs button `id` of plugin `plugin`'s `list` as `hook`, with the pane
+/// `input` builds and a fresh `cx`. False when no loaded plugin has it.
+fn press(
+	app: &mut Tern,
+	plugin: &str,
+	id: &str,
+	hook: &str,
+	list: fn(&Handlers) -> &Vec<ButtonDef>,
+	input: impl Fn(&Lua) -> mlua::Result<Table>,
+) -> bool {
 	with(app, true, |w, app| {
 		let Some(p) = w.registry.plugins.iter().find(|p| p.vm.id() == plugin) else {
 			return false;
 		};
-		let func = p
-			.handlers
-			.borrow()
-			.files
+		let func = list(&p.handlers.borrow())
 			.iter()
 			.find(|b| b.id == id)
 			.map(|b| b.run.clone());
 		let Some(func) = func else {
 			return false;
 		};
-		let hook = stencil_i18n::tr!(
-			"cli.plugins_window.files_button",
-			id = stencil_i18n::Arg::display(&id),
-		);
-		let args = |lua: &Lua| -> mlua::Result<MultiValue> {
-			Ok(MultiValue::from_vec(vec![Value::Table(files_table(lua, files)?)]))
-		};
-		invoke(p, app, &hook, CALL, &func, args, |_| Ok(()));
+		let args = |lua: &Lua| Ok(MultiValue::from_vec(vec![Value::Table(input(lua)?)]));
+		invoke(p, app, hook, CALL, &func, args, |_| Ok(()));
 		true
 	})
+}
+
+/// A notebook block as a `tern.notebook.button` handler and
+/// `cx.notebook:info` see it.
+pub(super) fn notebook_table(lua: &Lua, notebook: &NotebookInput) -> mlua::Result<Table> {
+	let t = lua.create_table()?;
+	t.set("pane", lua_id(notebook.pane))?;
+	t.set("path", notebook.path.as_str())?;
+	t.set("host", notebook.host.as_str())?;
+	t.set("phase", notebook.phase)?;
+	t.set("dirty", notebook.dirty)?;
+	t.set("untitled", notebook.untitled)?;
+	t.set("active", notebook.active)?;
+	t.set("selected", lua.create_sequence_from(notebook.selected.iter().copied())?)?;
+	Ok(t)
 }
 
 /// The Files pane as a `tern.files.button` handler sees it.
@@ -2521,16 +2606,23 @@ fn listeners(registry: &Registry, name: &str, at: Instant, index: usize) -> Opti
 	(!listeners.is_empty()).then(|| Rc::from(listeners))
 }
 
-/// At capacity, protect lifecycle and focus ahead of shell commands, then
-/// fit the latest title and directory per pane. Retain in place so even
-/// interleaved survivors stay in event order. Returns non-coalescible losses.
+/// At capacity, protect lifecycle and focus ahead of shell commands and
+/// notebook cells, then fit the latest title and directory per pane. Retain
+/// in place so even interleaved survivors stay in event order. Returns
+/// non-coalescible losses.
 fn trim_events(queue: &mut VecDeque<Delivery>) -> usize {
 	let update = |event: &Event| match event {
 		Event::Title { pane, .. } | Event::Cwd { pane, .. } => Some((event.name(), *pane)),
 		_ => None,
 	};
-	let command =
-		|event: &Event| matches!(event, Event::CommandStarted { .. } | Event::CommandFinished { .. });
+	let command = |event: &Event| {
+		matches!(
+			event,
+			Event::CommandStarted { .. }
+				| Event::CommandFinished { .. }
+				| Event::NotebookCellFinished { .. }
+		)
+	};
 	let mut lifecycle = 0_usize;
 	let mut commands = 0_usize;
 	for delivery in queue.iter() {

@@ -312,6 +312,39 @@ tern.files.button({
 </header>
 ```
 
+## Notebook toolbar buttons
+
+`tern.notebook.button` adds a button to every notebook block's toolbar,
+before its menu. The handler gets the notebook it was clicked in (its pane,
+file, unsaved state and selected cells) and a `cx`, whose
+[`cx.notebook`](../reference/api-window.md#notebook-cx) reads, edits, runs,
+saves and exports it. See
+[Window API](../reference/api-window.md#ternnotebookbutton).
+
+```lua
+tern.notebook.button({
+	id = "copy-script",
+	title = "Copy as Python",
+	icon = "copy",
+	run = function(nb, cx)
+		cx.notebook:export(nb.pane, "python"):next(function(text, err, cx)
+			if err then
+				error(err)
+			end
+			cx:copy(text)
+		end)
+	end,
+})
+```
+
+```html
+<span class="nb-acts">
+	<!-- the toolbar's own tools -->
+	<button class="icon-btn nb-hb nb-plugin" data-plugin="ID" data-id="BUTTON" title="TITLE">ICON</button>
+	<!-- the notebook menu -->
+</span>
+```
+
 ## Program icons
 
 Each tab shows an icon per pane for the program it runs: an app tile on
@@ -417,6 +450,7 @@ errors` with the sheet's name.
 | A plugin's widgets | `#widgetbar .wg[data-plugin='<id>']`, one with `[data-widget='<id>/<widget>']`, with `[data-style='…']`, `[data-tone='…']` and `.on` ([Widgets](#widgets)) |
 | A plugin's status segments | `#widgetbar .wg-seg[data-plugin='<id>']`, with `[data-tone='…']` and `.on` |
 | A plugin's Files pane buttons | `.ft-head .ft-plugin[data-plugin='<id>']`, one with `[data-id='<button>']` |
+| A plugin's notebook toolbar buttons | `.nb-bar .nb-plugin[data-plugin='<id>']`, one with `[data-id='<button>']` |
 | A pane's program icon on tabs, pane rows and parked cards | `.tn-dk-c` (an app tile) and `.tn-face` (a flat symbol), with `[data-program='<key>']` ([Program icons](#program-icons)), `[data-icon='<name>']` when one was chosen, `[data-pane='<id>']` and `[data-st='waiting'\|'failed'\|'working'\|'done'\|'bell']` |
 | A plugin block's regions | `.sf-main[data-surface='plugin.<plugin>.<block>']`, likewise `.sf-dock` and `.sf-layer` |
 | Nodes of a block or lens view | `.sf-<kind>` (`.sf-table`, `.sf-badge`, `.sf-card`, …); `[data-role='…']` from a node's `role` prop |

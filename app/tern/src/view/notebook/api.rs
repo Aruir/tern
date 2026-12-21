@@ -1,15 +1,40 @@
-//! The shared window API for notebook cells and asynchronous kernel work.
+//! The shared window API for notebook cells, their file and asynchronous
+//! kernel work.
+
+use std::time::{Duration, Instant};
 
 use mlua::{AnyUserData, Lua};
 use serde_json::{Value, json};
 use stencil_i18n::tr;
-use stencil_notebook::{CellKind, Output};
+use stencil_notebook::{
+	CellKind, Output,
+	export::{html, python},
+};
 
 use super::{
-	NotebookView, Phase, kernel,
+	NotebookView, Phase, io, kernel,
 	model::{Cell, Model, Run},
 };
-use crate::{plugins::pending, view::Tern};
+use crate::{
+	plugins::{NotebookInput, pending},
+	session::Pane,
+	view::{Tern, services::Capability},
+};
+
+/// How long a reload may take before it fails: a file its host can't read
+/// again answers nothing.
+const RELOAD_WAIT: Duration = Duration::from_secs(30);
+
+/// What [`export`] writes a notebook as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+	/// The notebook file a save would write.
+	Ipynb,
+	/// A Python script.
+	Python,
+	/// A static HTML page.
+	Html,
+}
 
 /// A loaded notebook, or the reason it cannot be used yet.
 fn view(app: &Tern, id: u64) -> Result<&NotebookView, String> {
@@ -75,6 +100,102 @@ fn cell(cell: &Cell) -> Value {
 /// Every cell in document order, with stable ids, source and complete outputs.
 pub fn cells(app: &Tern, id: u64) -> Result<Value, String> {
 	Ok(Value::Array(model(app, id)?.cells.iter().map(cell).collect()))
+}
+
+/// Where the notebook stands: its file, unsaved changes and selection. A
+/// loading or failed one answers too, without cells.
+pub fn info(app: &Tern, id: u64) -> Result<NotebookInput, String> {
+	super::plugin_input(app, id)
+		.ok_or_else(|| tr!("blocks.notebook.no_notebook_in_that_block").into_owned())
+}
+
+/// The notebook as it shows, unsaved changes included, written as `format`
+/// on a worker.
+pub fn export(lua: &Lua, app: &mut Tern, id: u64, format: Format) -> mlua::Result<AnyUserData> {
+	view(app, id).map_err(mlua::Error::runtime)?;
+	let nb = io::notebook_of(app, id).ok_or_else(|| {
+		mlua::Error::runtime(tr!("blocks.notebook.notebook_is_still_loading").into_owned())
+	})?;
+	let title = (format == Format::Html).then(|| {
+		app.session
+			.pane(id)
+			.and_then(Pane::notebook)
+			.and_then(|block| block.path.file_stem())
+			.map_or_else(|| String::from("Notebook"), |stem| stem.to_string_lossy().into_owned())
+	});
+	let wake = app.service_wake(Capability::Plugins);
+	let (tx, rx) = flume::bounded(1);
+	stencil_thread::pool(stencil_thread::Qos::User).spawn(move || {
+		let text = match format {
+			Format::Ipynb => nb.to_json(),
+			Format::Python => python(&nb),
+			Format::Html => html(&nb, title.as_deref().unwrap_or_default()),
+		};
+		if tx.send(text).is_ok() {
+			wake.wake();
+		}
+	});
+	pending::hold(lua, app, "notebook export", None, move |_, _| match rx.try_recv() {
+		Ok(text) => Some(Ok(Value::String(text))),
+		Err(flume::TryRecvError::Empty) => None,
+		// The worker panicked: its log says why.
+		Err(flume::TryRecvError::Disconnected) => {
+			Some(Err(tr!("blocks.notebook.couldn_t_export_the_notebook").into_owned()))
+		},
+	})
+}
+
+/// Saves the notebook to its file without asking anything, once a save
+/// already in flight ended. Fails on an untitled notebook, on unsaved
+/// changes another view holds and on a file changed on disk.
+pub fn save(lua: &Lua, app: &mut Tern, id: u64) -> mlua::Result<AnyUserData> {
+	view(app, id).map_err(mlua::Error::runtime)?;
+	let mut writing = None;
+	pending::hold(lua, app, "notebook save", None, move |app, _| {
+		let Some(ended) = &writing else {
+			if let Err(message) = view(app, id) {
+				return Some(Err(message));
+			}
+			if !io::saving(app, id) {
+				match io::save_unasked(app, id) {
+					Ok(ended) => writing = Some(ended),
+					Err(message) => return Some(Err(message)),
+				}
+			}
+			return None;
+		};
+		match ended.try_recv() {
+			Ok(result) => Some(result.map(|()| Value::Null)),
+			Err(flume::TryRecvError::Empty) => None,
+			Err(flume::TryRecvError::Disconnected) => {
+				Some(Err(tr!("blocks.notebook.no_notebook_in_that_block").into_owned()))
+			},
+		}
+	})
+}
+
+/// Reads the notebook's file again, once a save in flight ended, and
+/// completes when the cells are the disk's (kept, keys included, when it
+/// holds what they do). Fails rather than drop unsaved changes.
+pub fn reload(lua: &Lua, app: &mut Tern, id: u64) -> mlua::Result<AnyUserData> {
+	view(app, id).map_err(mlua::Error::runtime)?;
+	let mut since = None;
+	let deadline = Some(Instant::now() + RELOAD_WAIT);
+	pending::hold(lua, app, "notebook reload", deadline, move |app, _| {
+		let Some(since) = since else {
+			if let Err(message) = view(app, id) {
+				return Some(Err(message));
+			}
+			if !io::saving(app, id) {
+				match io::reload_unasked(app, id) {
+					Ok(seq) => since = Some(seq),
+					Err(message) => return Some(Err(message)),
+				}
+			}
+			return None;
+		};
+		io::reread(app, id, since).map(|result| result.map(|()| Value::Null))
+	})
 }
 
 /// Inserts a cell after `after`, or appends it when `after` is absent.
