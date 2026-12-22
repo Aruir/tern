@@ -262,6 +262,24 @@
 		cursor: default;
 	}
 
+	.tn-link-hints {
+		position: absolute;
+		inset: 0;
+		z-index: 4;
+		pointer-events: none;
+		> span {
+			position: absolute;
+			background: var(--t1);
+			color: var(--bg-3);
+			border-radius: 3px;
+			font-family: var(--sans);
+			font-weight: 650;
+			text-align: center;
+			text-box: trim-both cap alphabetic;
+			align-content: center;
+		}
+	}
+
 	/* unfocused panes recede (the profile's unfocused-split-opacity): a wash over the body, so the text dims and the
    surface steps back with it and the focused pane reads as the lifted one even where nothing is printed. The wash
    is an opaque color at --tn-dim's opacity (Settings › Appearance › Panes › Dim unfocused panes, stage.rs), the

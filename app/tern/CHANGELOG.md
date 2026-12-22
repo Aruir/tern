@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- **Terminal link hints**: open or copy visible URLs, OSC 8 links, and file or folder paths with the keyboard, including in scrollback
+
 ## 1.0.2
 
 ### Breaking Changes

@@ -2925,6 +2925,15 @@ vi = "Thu phóng khối"
 zh-Hans = "放大块"
 zh-Hant = "放大區塊"
 
+[core.commands.link_hints]
+en = "Open link hints"
+
+[core.commands.copy_link_hints]
+en = "Copy link hints"
+
+[core.terminal.no_visible_links]
+en = "No links in view"
+
 [core.commands.broadcast_input]
 en = "Broadcast input"
 ar = "بث الإدخال"

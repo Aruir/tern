@@ -69,6 +69,8 @@ use crate::{
 	session::hosts::{self, HostId},
 };
 
+pub(super) mod hints;
+
 pub(in crate::view) fn install(app: &mut Tern) {
 	// Remote paths are asked of the Files service: its answers wake it.
 	app.subscribe(app.stage.root(), &[Capability::Termlinks, Capability::Files], poll);
@@ -209,6 +211,8 @@ struct Row {
 	/// The first cell of each character, then where the
 	/// last one ends.
 	cells: Vec<u32>,
+	/// Contiguous OSC 8 spans in cell coordinates, independent of style runs.
+	osc:   Vec<(u32, u32, u32)>,
 }
 
 /// The link under the pointer.
@@ -762,6 +766,7 @@ impl Row {
 	fn read(&mut self, screen: &Screen, first: u16, rows: u16) {
 		self.chars.clear();
 		self.cells.clear();
+		self.osc.clear();
 		let mut next = 0u32;
 		for r in 0..rows {
 			// A row's unreported tail (the blank a wide character left when it
@@ -777,6 +782,12 @@ impl Row {
 					next += 1;
 				}
 				next = col + u32::from(run.cols);
+				if run.link != 0 {
+					match self.osc.last_mut() {
+						Some((_, end, id)) if *end == col && *id == run.link => *end = next,
+						_ => self.osc.push((col, next, run.link)),
+					}
+				}
 				if run.multicell.is_some() {
 					self.chars.push(' ');
 					self.cells.push(col);
@@ -818,9 +829,12 @@ const fn zero_width(c: char) -> bool {
 	matches!(c, '\u{0300}'..='\u{036F}' | '\u{200B}'..='\u{200F}' | '\u{20D0}'..='\u{20FF}' | '\u{FE00}'..='\u{FE0F}' | '\u{FE20}'..='\u{FE2F}')
 }
 
-/// Whether a check is under way for the link under the pointer, or for a
-/// path the phone would mark (scenarios wait for the answers).
+/// Whether a link under the pointer, a phone mark or a keyboard hint is
+/// still waiting on a path check (scenarios wait for the answers).
 pub fn pending(app: &Tern) -> bool {
+	if hints::pending(&app.ui) {
+		return true;
+	}
 	let links = &app.links;
 	let t = &links.target;
 	(links.held && t.pane.is_some() && links.exists.get(t.host, &t.path).is_none())
@@ -895,43 +909,24 @@ impl PaneMarks {
 	/// Places an underline under every mark whose path exists and every
 	/// URL, a segment per row it covers; notes whether a path is still
 	/// being checked.
-	fn place(&mut self, ui: &mut Document, grid: &Grid, exists: &pathlink::Exists, offset: usize) {
+	fn place(&mut self, ui: &Document, grid: &Grid, exists: &pathlink::Exists, offset: usize) {
 		self.segs.clear();
 		self.waiting = false;
 		for (k, mark) in self.marks.iter().enumerate() {
 			if !mark.eligible(&self.marks, exists) {
 				continue;
 			}
-			if let Link::Path { file, .. } = &mark.link {
-				match exists.get(file.host, &file.path) {
-					Some(Kind::File | Kind::Dir) => {},
-					Some(Kind::Missing) => continue,
-					None => {
-						self.waiting = true;
-						continue;
-					},
-				}
+			match mark.ready(exists) {
+				Some(false) => continue,
+				None => {
+					self.waiting = true;
+					continue;
+				},
+				Some(true) => {},
 			}
-			let width = u32::from(mark.width.max(1));
-			let mut at = mark.start;
-			while at < mark.end {
-				let (row, col) = (at / width, at % width);
-				let stop = mark.end.min((row + 1) * width);
-				let Some(row) = u16::try_from(row)
-					.ok()
-					.and_then(|r| mark.row.checked_add(r))
-				else {
-					break;
-				};
-				// A row a chat, a block or the dock stands over gets no mark:
-				// its text doesn't show.
-				if grid.row_shows(ui, row, offset)
-					&& let Some(r) = cells(ui, grid, row, col, stop - at)
-				{
-					self.segs.push((k, r));
-				}
-				at = stop;
-			}
+			self
+				.segs
+				.extend(mark.rects(ui, grid, offset).map(|r| (k, r)));
 		}
 		if self.pressed.is_some_and(|k| k >= self.marks.len()) {
 			self.pressed = None;
@@ -940,7 +935,7 @@ impl PaneMarks {
 }
 
 /// The viewport rect of `cols` cells from column `col` of visible row `row`.
-fn cells(ui: &mut Document, grid: &Grid, row: u16, col: u32, cols: u32) -> Option<Rect> {
+fn cells(ui: &Document, grid: &Grid, row: u16, col: u32, cols: u32) -> Option<Rect> {
 	grid.cell_rect(ui, row, u16::try_from(col).ok()?, u16::try_from(cols).ok()?)
 }
 
@@ -968,6 +963,7 @@ fn layer_of(app: &Tern, pane: u64) -> Option<NodeId> {
 /// Lay out the visible links after the grid follows its viewport. Parsing
 /// depends only on terminal text and scrolling, not on this frame's geometry.
 pub fn fit(app: &mut Tern) {
+	hints::fit(app);
 	if !phone::on(app) {
 		if app.links.held && app.links.over.is_some() {
 			update(app);
@@ -1007,7 +1003,14 @@ pub fn fit(app: &mut Tern) {
 		let offset = screen.display_offset();
 		let parsed =
 			ui.memo::<PaneMarks, _>(layer, (screen.version(), offset, cwd.is_some()), |_, _| {
-				scan(&mut m.marks, &mut links.line, &mut links.written, screen, host, cwd, home);
+				scan(
+					&mut m.marks,
+					&mut links.line,
+					&mut links.written,
+					screen,
+					cwd.map(|cwd| (host, cwd, home)),
+					None,
+				);
 			});
 		// An OSC 7 change can leave every run unchanged. Re-resolve the
 		// parsed paths without scanning any rows or re-reading URLs.
@@ -1023,20 +1026,7 @@ pub fn fit(app: &mut Tern) {
 			}
 			m.cwd.clone_from(&pane.dir.path);
 		}
-		for mark in &m.marks {
-			if mark.eligible(&m.marks, &links.exists)
-				&& let Link::Path { file, .. } = &mark.link
-				&& links.exists.get(host, &file.path).is_none()
-			{
-				#[cfg(native)]
-				if !links.exists.started() {
-					links.exists.start(session.waker_for(Capability::Termlinks));
-				}
-				links.exists.ask(host, &file.path, |path| {
-					files.stat(&FileRef { host, path: path.to_path_buf() })
-				});
-			}
-		}
+		ask_paths(&m.marks, &mut links.exists, session, files);
 		if !m.marks.is_empty() || parsed {
 			handle.with_grid(ui, |grid, ui| m.place(ui, grid, &links.exists, offset));
 			segments(ui, layer, b, &m);
@@ -1085,15 +1075,75 @@ fn segments(ui: &mut Document, layer: NodeId, body: Rect, marks: &PaneMarks) {
 /// one owning it: a chat's transcript and composer show where the rows'
 /// text would).
 fn marked(screen: &Screen) -> bool {
-	!screen.alt_screen()
-		&& !screen.mouse_reporting()
-		&& screen.surfaces().live().is_none_or(|s| {
-			s.mode() != SurfaceMode::Screen
-				&& !(s.mode() == SurfaceMode::Inline && s.state() == SurfaceState::Live)
-		})
+	!screen.alt_screen() && !screen.mouse_reporting() && grid_shows(screen)
+}
+
+fn grid_shows(screen: &Screen) -> bool {
+	screen.surfaces().live().is_none_or(|s| {
+		s.mode() != SurfaceMode::Screen
+			&& !(s.mode() == SurfaceMode::Inline && s.state() == SurfaceState::Live)
+	})
+}
+
+fn ask_paths(
+	marks: &[Mark],
+	exists: &mut pathlink::Exists,
+	session: &crate::session::Session,
+	files: &mut file::Files,
+) {
+	for mark in marks {
+		if mark.eligible(marks, exists)
+			&& let Link::Path { file, .. } = &mark.link
+			&& mark.ready(exists).is_none()
+		{
+			#[cfg(native)]
+			if !exists.started() {
+				exists.start(session.waker_for(Capability::Termlinks));
+			}
+			exists.ask(file.host, &file.path, |path| {
+				files.stat(&FileRef { host: file.host, path: path.to_path_buf() })
+			});
+		}
+	}
 }
 
 impl Mark {
+	/// Whether this target is usable, or `None` while its path is unknown.
+	fn ready(&self, exists: &pathlink::Exists) -> Option<bool> {
+		match &self.link {
+			Link::Path { file, .. } => exists
+				.get(file.host, &file.path)
+				.map(|kind| kind != Kind::Missing),
+			Link::Url { .. } => Some(true),
+		}
+	}
+
+	/// Visible cell rectangles only; surface blocks can replace entire rows.
+	fn rects<'a>(
+		&'a self,
+		ui: &'a Document,
+		grid: &'a Grid,
+		offset: usize,
+	) -> impl Iterator<Item = Rect> + 'a {
+		let width = u32::from(self.width.max(1));
+		let mut at = self.start;
+		std::iter::from_fn(move || {
+			while at < self.end {
+				let (row, col) = (at / width, at % width);
+				let stop = self.end.min((row + 1) * width);
+				let row = self.row.checked_add(u16::try_from(row).ok()?)?;
+				let cols = stop - at;
+				at = stop;
+				if grid.row_shows(ui, row, offset)
+					&& let Some(r) = cells(ui, grid, row, col, cols)
+				{
+					return Some(r);
+				}
+			}
+			None
+		})
+	}
+
 	fn eligible(&self, marks: &[Self], exists: &pathlink::Exists) -> bool {
 		let Some(k) = self.quoted else { return true };
 		let Link::Path { file, .. } = &marks[k].link else {
@@ -1105,18 +1155,20 @@ impl Mark {
 
 /// Reads `screen`'s visible rows into `out`: each URL, and each
 /// path (resolved against `cwd` and `home` on `host`; none without `cwd`)
-/// with a separator, a position or explicit quotes. At most
-/// [`MAX_MARKS`].
+/// with a separator, a position or explicit quotes. `bare` also collects
+/// unqualified names for keyboard hints, without spending the URL budget.
 fn scan(
 	out: &mut Vec<Mark>,
 	line: &mut Row,
 	written: &mut String,
 	screen: &Screen,
-	host: HostId,
-	cwd: Option<&Path>,
-	home: &Path,
+	paths_in: Option<(HostId, &Path, &Path)>,
+	mut bare: Option<&mut Vec<Mark>>,
 ) {
 	out.clear();
+	if let Some(bare) = bare.as_deref_mut() {
+		bare.clear();
+	}
 	let rows = screen.rows();
 	let width = u32::from(screen.cols().max(1));
 	let mut r = 0;
@@ -1145,8 +1197,29 @@ fn scan(
 			let row = r.checked_add(u16::try_from(cell / width).ok()?)?;
 			screen.url_at(row, u16::try_from(cell % width).ok()?)
 		};
-		// URLs first: what they hold is no path.
+		// OSC 8 spans come from cells, not their displayed label.
 		let urls = out.len();
+		for &(start, end, id) in &line.osc {
+			if out.len() == limit {
+				break;
+			}
+			if let Some(url) = screen.hyperlink(id) {
+				out.push(Mark {
+					row: r,
+					width: screen.cols(),
+					start,
+					end,
+					quoted: None,
+					link: Link::Url { url: url.to_owned(), hyperlink: true },
+				});
+			}
+		}
+		let explicit = out.len();
+		let outside_osc = |start: usize, end: usize| {
+			let (start, end) = (cells[start], cells[end]);
+			let at = line.osc.partition_point(|&(_, stop, _)| stop <= start);
+			line.osc.get(at).is_none_or(|&(first, ..)| end <= first)
+		};
 		let mut j = 0;
 		while j < chars.len() && out.len() < limit {
 			if !chars[j..].starts_with(&[':', '/', '/']) {
@@ -1165,7 +1238,9 @@ fn scan(
 						.take_while(|&(&a, b)| a == b)
 						.count();
 					if n > 0 && (n == text.chars().count() || j + n == chars.len()) {
-						out.push(mark(j, j + n, Link::Url { url: url.url, hyperlink: false }));
+						if outside_osc(j, j + n) {
+							out.push(mark(j, j + n, Link::Url { url: url.url, hyperlink: false }));
+						}
 						j += n;
 						continue;
 					}
@@ -1180,15 +1255,21 @@ fn scan(
 				s -= 1;
 			}
 			let url = (s < j).then(|| url_at(s)).flatten();
-			let Some(url) = url else {
+			let Some(url) = url.filter(|u| !u.hyperlink) else {
 				j += 3;
 				continue;
 			};
 			let end = (s + url.url.chars().count()).clamp(j + 3, chars.len());
-			out.push(mark(s, end, Link::Url { url: url.url, hyperlink: url.hyperlink }));
+			if outside_osc(s, end)
+				&& out[explicit..]
+					.last()
+					.is_none_or(|prev| prev.end <= cells[s])
+			{
+				out.push(mark(s, end, Link::Url { url: url.url, hyperlink: false }));
+			}
 			j = end;
 		}
-		let Some(cwd) = cwd else {
+		let Some((host, cwd, home)) = paths_in else {
 			r = last + 1;
 			continue;
 		};
@@ -1206,6 +1287,7 @@ fn scan(
 			mark(found.span.start, found.span.end, link)
 		};
 		let paths = out.len();
+		let bare_start = bare.as_ref().map_or_default(|bare| bare.len());
 		let mut i = 0;
 		while i < chars.len() && out.len() < limit {
 			if breaks(chars[i]) {
@@ -1229,11 +1311,22 @@ fn scan(
 				continue;
 			};
 			i = found.span.end;
-			let path = &chars[found.path.clone()];
-			if (found.line.is_some() || path.iter().any(|&c| matches!(c, '/' | '\\')))
-				&& !path.iter().all(|&c| matches!(c, '/' | '\\' | '.' | '~'))
+			let (start, end) = (cells[found.span.start], cells[found.span.end]);
+			if out[urls..paths]
+				.iter()
+				.any(|url| url.start < end && start < url.end)
 			{
-				out.push(path_mark(found));
+				continue;
+			}
+			let path = &chars[found.path.clone()];
+			if found.line.is_some() || path.iter().any(|&c| matches!(c, '/' | '\\')) {
+				if !path.iter().all(|&c| matches!(c, '/' | '\\' | '.' | '~')) {
+					out.push(path_mark(found));
+				}
+			} else if let Some(bare) = bare.as_deref_mut()
+				&& bare.len() < MAX_MARKS
+			{
+				bare.push(path_mark(found));
 			}
 		}
 		let end = out.len();
@@ -1250,12 +1343,22 @@ fn scan(
 			while token < end && out[token].start < start {
 				token += 1;
 			}
-			if token < end && out[token].start < stop {
-				let parent = out.len();
-				while token < end && out[token].start < stop {
-					out[token].quoted = Some(parent);
-					token += 1;
+			let parent = out.len();
+			let mut has_fallback = false;
+			while token < end && out[token].start < stop {
+				out[token].quoted = Some(parent);
+				token += 1;
+				has_fallback = true;
+			}
+			if let Some(bare) = bare.as_deref_mut() {
+				for mark in &mut bare[bare_start..] {
+					if start <= mark.start && mark.start < stop {
+						mark.quoted = Some(parent);
+						has_fallback = true;
+					}
 				}
+			}
+			if has_fallback {
 				out.push(path_mark(found));
 				limit += 1;
 			} else if extra.len() < limit - out.len() {
@@ -1411,7 +1514,7 @@ mod tests {
 			return out;
 		}
 		let (mut line, mut written) = (Row::default(), String::new());
-		scan(&mut out, &mut line, &mut written, screen, hosts::LOCAL, None, Path::new("/"));
+		scan(&mut out, &mut line, &mut written, screen, None, None);
 		out
 	}
 
@@ -1425,7 +1528,7 @@ mod tests {
 		let cwd = Path::new("/project");
 		let mut written = String::new();
 		let mut marks = Vec::new();
-		scan(&mut marks, &mut row, &mut written, &screen, host, Some(cwd), cwd);
+		scan(&mut marks, &mut row, &mut written, &screen, Some((host, cwd, cwd)), None);
 		let i = message.find("main").unwrap();
 		let mut target = Target::default();
 		let mut exists = pathlink::Exists::default();
@@ -1505,7 +1608,7 @@ mod tests {
 		}
 		let cwd = Path::new("/project");
 		let mut marks = Vec::new();
-		scan(&mut marks, &mut Row::default(), &mut String::new(), &screen, 3, Some(cwd), cwd);
+		scan(&mut marks, &mut Row::default(), &mut String::new(), &screen, Some((3, cwd, cwd)), None);
 		let last = format!("./file{}.txt", MAX_MARKS - 1);
 		let has = |name: &str| {
 			marks
@@ -1534,6 +1637,44 @@ mod tests {
 		assert_eq!(scanned(&screen).len(), 0, "a screen surface covers them");
 		screen.feed(tsp("x", json!({"id": "s2"})).as_bytes());
 		assert_eq!(scanned(&screen).len(), 1, "plain terminal output keeps its marks");
+	}
+
+	#[test]
+	fn a_wrapped_styled_osc_link_in_scrollback_uses_its_target_and_cells() {
+		let mut screen = Screen::new(30, 3);
+		screen.feed(b"\x1b[1;27H\x1b]8;;https://example.com/hidden\x1b\\\x1b[31mMORE\x1b[1m DETAILS\x1b]8;;\x1b\\\x1b[m\r\n\r\nhttps://example.com/live");
+		screen.scroll_display(1);
+		let links = scanned(&screen);
+		assert!(
+			matches!(&links[..], [Mark { row: 0, start: 26, end: 38, link: Link::Url { url, hyperlink: true }, .. }] if url == "https://example.com/hidden")
+		);
+	}
+
+	#[test]
+	fn keyboard_scan_resolves_bare_names_and_preserves_diagnostic_positions() {
+		let mut screen = Screen::new(60, 2);
+		screen.feed(b"README src src/lib.rs:12:8");
+		let (mut marks, mut bare) = (Vec::new(), Vec::new());
+		let cwd = Path::new("/project");
+		scan(
+			&mut marks,
+			&mut Row::default(),
+			&mut String::new(),
+			&screen,
+			Some((hosts::LOCAL, cwd, cwd)),
+			Some(&mut bare),
+		);
+		assert!(
+			matches!(&marks[..], [Mark { start: 11, link: Link::Path { file, line: Some(12), col: Some(8), .. }, .. }] if file.path == cwd.join("src/lib.rs"))
+		);
+		let paths = bare
+			.into_iter()
+			.filter_map(|m| match m.link {
+				Link::Path { file, .. } => Some((m.start, file.path)),
+				Link::Url { .. } => None,
+			})
+			.collect::<Vec<_>>();
+		assert_eq!(paths, [(0, cwd.join("README")), (7, cwd.join("src"))]);
 	}
 
 	#[test]

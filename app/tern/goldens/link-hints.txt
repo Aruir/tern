@@ -1,0 +1,13 @@
+# Link hints keep the terminal in place while marking URLs, OSC 8 labels,
+# and existing file and directory names. Escape restores normal input.
+ready
+run "cd \"{fixtures}\" && printf '\\033[H\\033[2JSee https://example.com/guide or \\033]8;;https://example.com/issues/366\\007\\033[1mthe issue\\033[0m\\033]8;;\\007\\nrows.rs:12:8  notes.md  models\\n'" done
+expect "rows.rs:12:8  notes.md  models"
+shot link-hints-idle
+palette "Copy link hints"
+key Enter
+link-read
+expect-node ".tn-link-hints > span"
+shot link-hints
+key Escape
+shot link-hints-cancelled

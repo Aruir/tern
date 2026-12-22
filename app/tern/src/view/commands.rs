@@ -330,6 +330,12 @@ pub enum Command {
 	/// tab's other terminals too, or stop ([`super::broadcast`]).
 	#[key(label = "core.commands.broadcast_input", icon = Icon::Broadcast)]
 	BroadcastInput,
+	/// Open a visible terminal link by typing its hint.
+	#[key(label = "core.commands.link_hints", icon = Icon::Link)]
+	LinkHints,
+	/// Copy a visible terminal link by typing its hint.
+	#[key(label = "core.commands.copy_link_hints", icon = Icon::Copy)]
+	CopyLinkHints,
 	/// Even out the active tab's splits.
 	#[key(label = "core.commands.equalize", icon = Icon::Split)]
 	Equalize,
@@ -1633,6 +1639,7 @@ impl Command {
 		}
 		match self {
 			Self::BroadcastInput => super::broadcast::available(app),
+			Self::LinkHints | Self::CopyLinkHints => super::termlinks::hints::available(app),
 			// The outline and the forms edit the text in place.
 			Self::Save | Self::SaveAs | Self::Revert => file.is_some_and(|b| {
 				b.mode.is_text()
@@ -2243,6 +2250,15 @@ impl Command {
 				if super::broadcast::available(app) {
 					app.session.toggle_broadcast();
 				}
+			},
+			Self::LinkHints | Self::CopyLinkHints => {
+				let mode = if self == Self::LinkHints {
+					super::termlinks::hints::Mode::Open
+				} else {
+					super::termlinks::hints::Mode::Copy
+				};
+				super::termlinks::hints::start(app, mode);
+				return;
 			},
 			Self::Zoom => {
 				if super::pip::focused(app) {

@@ -105,6 +105,8 @@ Every command can be overridden. The override is consulted at the top of the com
 | `close_pane` | Close block | ⌘W | Ctrl+Shift+W | Destructive (palette tints it) |
 | `zoom` | Zoom block | ⇧⌘⏎ | Ctrl+Shift+R | |
 | `broadcast_input` | Broadcast input | ⌃⌘B | Ctrl+Alt+Shift+B | |
+| `link_hints` | Open link hints | | | Type the badge on a visible terminal URL, OSC 8 link, or file or folder path to open it. Esc cancels |
+| `copy_link_hints` | Copy link hints | | | Type the badge to copy its URL or resolved path without opening it |
 | `equalize` | Even out splits | ⌃⌘= | Alt+Shift+= | |
 | `grow_pane` | Grow block | | | Grows the focused block within the split holding it, a step at a time |
 | `shrink_pane` | Shrink block | | | |

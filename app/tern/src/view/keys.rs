@@ -898,6 +898,8 @@ const fn moves_stage(action: &Action) -> bool {
 					| Command::SizePane(_)
 					| Command::Zoom
 					| Command::BroadcastInput
+					| Command::LinkHints
+					| Command::CopyLinkHints
 					| Command::MovePane(_)
 					| Command::NextLayout
 					| Command::Layout(_)
@@ -1321,6 +1323,7 @@ pub fn apply(app: &mut Tern) {
 /// and the press listener ending a modifier tap.
 pub fn install(app: &mut Tern) {
 	apply(app);
+	super::termlinks::hints::install(&mut app.ui);
 	let body = app.ui.body();
 	app.ui.on(body, EventKind::KeyDown, keydown_event);
 	app.ui.on(body, EventKind::KeyUp, keyup_event);
