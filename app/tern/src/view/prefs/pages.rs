@@ -298,6 +298,17 @@ pub fn general(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel
 		|s| s.copy_on_select,
 		|s, v| s.copy_on_select = v,
 	);
+	#[cfg(windows)]
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.pages.prefer_program_right_click"),
+		&stencil_i18n::tr!("prefs.pages.prefer_program_right_click_detail"),
+		|s| s.prefer_program_right_click,
+		|s, v| s.prefer_program_right_click = v,
+	);
 	#[cfg(target_os = "linux")]
 	segmented(
 		doc,

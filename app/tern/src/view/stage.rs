@@ -679,6 +679,7 @@ impl GridStyle {
 				smooth_scroll: settings.smooth_scroll,
 				option_as_alt: settings.option_as_alt.alt(),
 				keyboard: settings.keyboard(),
+				prefer_program_right_click: settings.prefer_program_right_click,
 				ime: settings.terminal_ime,
 				cursor: settings.cursor.style(settings.cursor.terminals),
 				composer: settings.cursor.style(settings.cursor.composer),

@@ -346,20 +346,21 @@ fn resolve(fonts: &mut FontSystem, list: &str, style: FontStyle) -> Option<Strin
 
 /// Grid drawing and key options.
 pub const GRID: Options = Options {
-	padding:        Vec2::splat(DEFAULT_PADDING as f32),
-	line_height:    LineHeight::Normal,
-	cell_width:     CellAdjust::NONE,
-	cell_height:    CellAdjust::NONE,
+	padding: Vec2::splat(DEFAULT_PADDING as f32),
+	line_height: LineHeight::Normal,
+	cell_width: CellAdjust::NONE,
+	cell_height: CellAdjust::NONE,
 	bold_is_bright: true,
-	option_as_alt:  None,
-	keyboard:       Keyboard::HOST,
-	ime:            true,
-	smooth_scroll:  true,
-	cursor:         CursorStyle::PLAIN,
-	composer:       CursorStyle::PLAIN,
-	autocorrect:    true,
-	pointer:        Pointer::Text,
-	scrollbar:      Scrollbar::Auto,
+	option_as_alt: None,
+	keyboard: Keyboard::HOST,
+	prefer_program_right_click: false,
+	ime: true,
+	smooth_scroll: true,
+	cursor: CursorStyle::PLAIN,
+	composer: CursorStyle::PLAIN,
+	autocorrect: true,
+	pointer: Pointer::Text,
+	scrollbar: Scrollbar::Auto,
 };
 
 /// Scrollback kept per pane by default, the `scrollback_lines` setting's

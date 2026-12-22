@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Windows
+
+- Settings › General › Selection can let programs like Herdr handle right-click while keeping right-click paste in ordinary shells
+
 ## 1.0.2
 
 ### Breaking Changes

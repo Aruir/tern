@@ -134,14 +134,14 @@ const fn mouse_button(button: PointerButton) -> MouseButton {
 }
 
 /// Press on the grid: focuses it; reports the press to a program tracking
-/// the mouse (unless shift is held), opens a URL on ⌘-click, else the
-/// primary button selects (double-click: word, triple: line, shift:
-/// extend), the secondary opens the context menu (on Windows, pastes
-/// unless Shift is down or there's a selection or link), the middle button
-/// pastes the primary selection and the Back side button goes back
-/// ([`TermAction::Back`]). On surface content the secondary opens the
-/// context menu, the middle button pastes and Back goes back too (a node
-/// with its own `menu` actions stopped the press before it got here).
+/// the mouse (unless Shift is held or Windows right-click paste takes
+/// precedence), opens a URL on ⌘-click, else the primary button selects
+/// (double-click: word, triple: line, Shift: extend), the secondary opens
+/// the context menu, the middle button pastes the primary selection and
+/// the Back side button goes back ([`TermAction::Back`]). On surface
+/// content the secondary opens the context menu, the middle button pastes
+/// and Back goes back too (a node with its own `menu` actions stopped the
+/// press before it got here).
 pub fn pointerdown(doc: &mut Document, root: NodeId, ev: &mut Event) {
 	// A native field embedded in a surface owns its text and gestures.
 	let focus = doc.input().press_focus();
@@ -356,11 +356,12 @@ fn grid_press(
 	{
 		grid.mouse.marker = Some(at.0);
 	}
-	// Windows Terminal's right-click paste, including CLI programs that
-	// track the mouse. Shift+right-click still opens the terminal menu.
+	// Keep Windows right-click paste by default, even for programs such as
+	// Codex CLI that track the mouse. Shift+right-click stays local.
 	if grid.options.keyboard == Keyboard::Windows
 		&& ev.button == PointerButton::Secondary
 		&& ev.mods == Modifiers::default()
+		&& !(reporting && grid.options.prefer_program_right_click)
 		&& !term.screen().has_selection()
 		&& term.screen().url_at_range(at.0, at.1).is_none()
 	{

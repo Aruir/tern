@@ -899,7 +899,7 @@ fn shift_arrows_select_at_the_shell_but_reach_raw_programs_unmodified() {
 }
 
 #[test]
-fn windows_right_click_requests_clipboard_even_when_a_cli_tracks_mouse() {
+fn windows_right_click_can_go_to_programs_tracking_the_mouse() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();
 	let mut doc = Document::new();
@@ -907,18 +907,27 @@ fn windows_right_click_requests_clipboard_even_when_a_cli_tracks_mouse() {
 	doc.set_viewport(800.0, 600.0, 1.0);
 	let body = doc.body();
 	let inbox = stencil_term::Inbox::new();
-	let term =
-		Rc::new(RefCell::new(Terminal::remote(stencil_term::Screen::new(80, 24), Silent, &inbox)));
+	let sent = Arc::new(Mutex::new(Vec::new()));
+	let term = Rc::new(RefCell::new(Terminal::remote(
+		stencil_term::Screen::new(80, 24),
+		Recorder(Arc::clone(&sent)),
+		&inbox,
+	)));
 	let handle = GridHandle::mount(&mut doc, body, term.clone());
 	let root = handle.root();
+	let options = Options { keyboard: Keyboard::Windows, ..Options::default() };
 	doc.set_style(root, "width:800px;height:600px");
 	handle.with_grid(&mut doc, |grid, doc| {
-		grid.set_options(doc, Options { keyboard: Keyboard::Windows, ..Options::default() });
+		grid.set_options(doc, options);
 		grid.adopt_cell(doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+		grid.draw(doc, &mut term.borrow_mut());
 	});
 	doc.update(0.0);
+	let at = handle
+		.with_grid(&mut doc, |grid, doc| grid.cell_rect(doc, 0, 0, 1).unwrap().center())
+		.unwrap();
 	let actions = Rc::new(RefCell::new(Vec::new()));
-	let out = actions.clone();
+	let out = Rc::clone(&actions);
 	doc.on_action::<TermAction>(root, move |_, action| {
 		out.borrow_mut().push(match action {
 			TermAction::RequestPaste => "paste",
@@ -927,17 +936,41 @@ fn windows_right_click_requests_clipboard_even_when_a_cli_tracks_mouse() {
 		});
 		true
 	});
-	let mut ev = Event::new(EventKind::PointerDown, root);
-	ev.button = PointerButton::Secondary;
-	ev.x = 50.0;
-	ev.y = 50.0;
-	pointerdown(&mut doc, root, &mut ev);
-	term.borrow_mut().screen_mut().feed(b"\x1b[?1000h");
-	pointerdown(&mut doc, root, &mut ev);
-	ev.mods.shift = true;
-	pointerdown(&mut doc, root, &mut ev);
-	doc.drain_work();
-	assert_eq!(&*actions.borrow(), &["paste", "paste", "menu"]);
+	let click = |doc: &mut Document, button, mods| {
+		let mut down = Event::new(EventKind::PointerDown, root);
+		down.button = button;
+		down.mods = mods;
+		down.x = at.x;
+		down.y = at.y;
+		let mut up = down.clone();
+		up.kind = EventKind::PointerUp;
+		pointerdown(doc, root, &mut down);
+		pointerup(doc, root, &up);
+		doc.drain_work();
+	};
+
+	let secondary = PointerButton::Secondary;
+	let plain = Modifiers::default();
+	let shift = Modifiers { shift: true, ..plain };
+	term
+		.borrow_mut()
+		.screen_mut()
+		.feed(b"\x1b[?1002;1006;2004h");
+	click(&mut doc, secondary, plain);
+	click(&mut doc, secondary, shift);
+	assert_eq!(actions.take(), ["paste", "menu"]);
+	assert!(sent.lock().is_empty());
+
+	handle.with_grid(&mut doc, |grid, doc| {
+		grid.set_options(doc, Options { prefer_program_right_click: true, ..options });
+	});
+	click(&mut doc, PointerButton::Primary, plain);
+	click(&mut doc, secondary, plain);
+	click(&mut doc, secondary, shift);
+	term.borrow_mut().screen_mut().feed(b"\x1b[?1002l");
+	click(&mut doc, secondary, plain);
+	assert_eq!(actions.take(), ["menu", "paste"]);
+	assert_eq!(sent.lock().as_slice(), b"\x1b[<0;1;1M\x1b[<0;1;1m\x1b[<2;1;1M\x1b[<2;1;1m");
 }
 
 /// What a test policy holds back from its program.

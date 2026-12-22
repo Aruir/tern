@@ -728,48 +728,51 @@ pub fn link_at(ui: &Document, node: NodeId) -> Option<String> {
 pub struct Options {
 	/// Inset of the cells from the element's left/right (x) and top/bottom
 	/// (y) edges (px).
-	pub padding:        Vec2,
+	pub padding: Vec2,
 	/// How tall rows are before [`Options::cell_height`], on whole device
 	/// pixels: [`text::LineHeight::Normal`] is the face's own line height
 	/// (ascent, descent and line gap), a number that many times the font
 	/// size.
-	pub line_height:    text::LineHeight,
+	pub line_height: text::LineHeight,
 	/// Added to the face's advance for the cells' width: glyphs keep their
 	/// size, centered in their cells.
-	pub cell_width:     CellAdjust,
+	pub cell_width: CellAdjust,
 	/// Added to the rows' height; text stays centered in its row.
-	pub cell_height:    CellAdjust,
+	pub cell_height: CellAdjust,
 	/// Bold text in ANSI colors 0–7 uses the bright colors 8–15.
 	pub bold_is_bright: bool,
 	/// Which Option keys send Alt+character instead of typing; `None` picks
 	/// by the host's keyboard layout
 	/// ([`HostCaps::keyboard_layout`](stencil_ui::HostCaps::keyboard_layout))
 	/// at each Option press ([`OptionAsAlt::for_layout`]).
-	pub option_as_alt:  Option<OptionAsAlt>,
+	pub option_as_alt: Option<OptionAsAlt>,
 	/// Whose conventions key and pointer modifiers follow: this host's, or
 	/// [`Keyboard::Swapped`] on a Mac whose Ctrl and ⌘ the system swaps.
-	pub keyboard:       Keyboard,
+	pub keyboard: Keyboard,
+	/// On Windows, send a plain right-click to a mouse-tracking program
+	/// instead of pasting from the clipboard.
+	pub prefer_program_right_click: bool,
 	/// Input methods (IME) compose in the grid's input; off, keys type what
 	/// the keyboard layout has on them ([`stencil_ui::Document::set_ime`]).
-	pub ime:            bool,
+	pub ime: bool,
 	/// Scrolls by pixels and eases discrete wheel steps (on by default).
 	/// Precise trackpad and touch input follows the pointer.
-	pub smooth_scroll:  bool,
+	pub smooth_scroll: bool,
 	/// The cursor's shape ([`CursorStyle::shape_for`] over the program's
 	/// request and a block), blink, glide and effects.
-	pub cursor:         CursorStyle,
+	pub cursor: CursorStyle,
 	/// The same for the composer's caret, a focused surface editor in the
 	/// dock ([`Grid::set_caret`]).
-	pub composer:       CursorStyle,
+	pub composer: CursorStyle,
 	/// At the composer's caret the field turns `spellcheck` on, so the
 	/// host's text system corrects words and suggests the next one; off, it
 	/// takes what is typed as is ([`Grid::set_caret`]).
-	pub autocorrect:    bool,
+	pub autocorrect: bool,
 	/// The mouse pointer over the cells; a link a click opens shows the
 	/// hand either way.
-	pub pointer:        Pointer,
+	pub pointer: Pointer,
 	/// When the overlay scrollbar shows ([`Scrollbar`]).
-	pub scrollbar:      Scrollbar,
+	pub scrollbar: Scrollbar,
 }
 
 /// When a grid's overlay scrollbar shows ([`Options::scrollbar`]).
@@ -798,20 +801,21 @@ pub enum Pointer {
 impl Default for Options {
 	fn default() -> Self {
 		Self {
-			padding:        Vec2::new(14.0, 8.0),
-			line_height:    text::LineHeight::Number(1.42),
-			cell_width:     CellAdjust::NONE,
-			cell_height:    CellAdjust::NONE,
+			padding: Vec2::new(14.0, 8.0),
+			line_height: text::LineHeight::Number(1.42),
+			cell_width: CellAdjust::NONE,
+			cell_height: CellAdjust::NONE,
 			bold_is_bright: false,
-			option_as_alt:  None,
-			keyboard:       Keyboard::HOST,
-			ime:            true,
-			smooth_scroll:  true,
-			cursor:         CursorStyle::PLAIN,
-			composer:       CursorStyle::PLAIN,
-			autocorrect:    true,
-			pointer:        Pointer::Text,
-			scrollbar:      Scrollbar::Auto,
+			option_as_alt: None,
+			keyboard: Keyboard::HOST,
+			prefer_program_right_click: false,
+			ime: true,
+			smooth_scroll: true,
+			cursor: CursorStyle::PLAIN,
+			composer: CursorStyle::PLAIN,
+			autocorrect: true,
+			pointer: Pointer::Text,
+			scrollbar: Scrollbar::Auto,
 		}
 	}
 }

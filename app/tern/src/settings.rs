@@ -491,6 +491,9 @@ pub struct Settings {
 	pub copy_on_select:          bool,
 	/// Whether a middle click pastes the primary selection (Linux).
 	pub middle_paste:            MiddlePaste = MiddlePaste::Desktop,
+	/// Let mouse-tracking programs handle a plain right-click instead of
+	/// pasting (Windows; Settings › General › Selection).
+	pub prefer_program_right_click: bool,
 	/// Eased mouse-wheel steps in terminals, editors and lists; off,
 	/// scrolling is immediate and terminals use whole rows.
 	pub smooth_scroll:           bool = true,

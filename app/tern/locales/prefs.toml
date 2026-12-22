@@ -4506,6 +4506,16 @@ vi = "Tắt"
 zh-Hans = "关闭"
 zh-Hant = "關閉"
 
+[prefs.pages.prefer_program_right_click]
+en = "Let terminal programs handle right-click"
+zh-Hans = "让终端程序处理右键"
+zh-Hant = "讓終端程式處理右鍵"
+
+[prefs.pages.prefer_program_right_click_detail]
+en = "Right-click still pastes when the program isn’t tracking the mouse."
+zh-Hans = "程序未启用鼠标上报时，右键仍会粘贴。"
+zh-Hant = "程式未啟用滑鼠回報時，右鍵仍會貼上。"
+
 [prefs.pages.links]
 en = "Links"
 ar = "الروابط"
