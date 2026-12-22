@@ -342,6 +342,7 @@ impl Daemon {
 				password: None,
 				shadow: None,
 				cc: None,
+				desktop: None,
 				seq: 0,
 				sent: Replay::default(),
 				attention: Attention::new(),

@@ -2549,7 +2549,7 @@ impl Daemon {
 					&& let Some(client) = self.clients.get_mut(&from)
 					&& client.conn.kind == ClientKind::Window
 				{
-					client.conn.graphical_session = session.has_display().then(|| Arc::new(session));
+					client.conn.desktop = session.has_display().then(|| Arc::new(session));
 				}
 			},
 			Request::Spawn(spawn) => {
@@ -3353,7 +3353,7 @@ impl Daemon {
 			return;
 		};
 		client.conn.kind = kind;
-		client.conn.graphical_session = None;
+		client.conn.desktop = None;
 		if let Some(identity) = identity {
 			client.conn.identity = identity;
 		}
@@ -3584,11 +3584,11 @@ impl Daemon {
 		let window = current.map_or_else(|| self.window_of(from), |p| p.window.clone());
 		let replacing_block =
 			(restart && current.is_some() && spawn.plugin.is_some()).then(|| window.clone());
-		let session = self
+		let desktop = self
 			.clients
 			.get(&from)
-			.and_then(|client| client.conn.graphical_session.clone());
-		match self.start_reopened(spawn, identity, window, session.as_deref()) {
+			.and_then(|client| client.conn.desktop.clone());
+		match self.start_reopened(spawn, identity, window, desktop) {
 			Ok(()) => self.started(spawn.pane, from, skip, restart_id),
 			Err(error) => {
 				tracing::error!(id = spawn.pane, error = %error, "cannot spawn pane process");
@@ -4005,15 +4005,16 @@ impl Daemon {
 		self.start_with(spawn, identity, window, None, None)
 	}
 
-	/// Like [`Self::start`], with the requesting window's graphical session
-	/// and the one-time `TERN_RESUME_FILE` for a restored shell, when given.
+	/// Like [`Self::start`], with the one-time `TERN_RESUME_FILE` for a
+	/// restored shell and the graphical session it runs in
+	/// ([`Pane::desktop`]), when given.
 	fn start_with(
 		&mut self,
 		spawn: &Spawn,
 		identity: Identity,
 		window: String,
 		resume_file: Option<&Path>,
-		session: Option<&screen::SessionEnv>,
+		desktop: Option<Arc<screen::SessionEnv>>,
 	) -> Result<(), String> {
 		let _span = tracing::debug_span!("pane_spawn", id = spawn.pane).entered();
 		let instance = self.panes.get(&spawn.pane).map_or(1, |p| p.instance + 1);
@@ -4025,7 +4026,7 @@ impl Daemon {
 			return self.start_block(spawn, launch, identity, window, instance);
 		}
 		let Spawned { term, program, args, cwd } =
-			self.spawn_term(spawn, &identity, &window, resume_file, &[], session)?;
+			self.spawn_term(spawn, &identity, &window, resume_file, &[], desktop.as_deref())?;
 		tracing::debug!(
 			id = spawn.pane,
 			program = %program,
@@ -4065,6 +4066,7 @@ impl Daemon {
 			password: None,
 			shadow: None,
 			cc: None,
+			desktop,
 			limits: spawn.limits,
 			seq: 0,
 			sent: Replay::default(),
@@ -4083,8 +4085,10 @@ impl Daemon {
 
 	/// Starts `spawn`'s program (not a plugin block) for `identity` in
 	/// window key `window` on a terminal of its own, its output waking the
-	/// loop for its pane. Only the requesting local window's `session`
-	/// replaces the daemon's graphical environment for this child.
+	/// loop for its pane: with the one-time `resume_file` and `extra_env`
+	/// set, and `desktop` in place of the daemon's own graphical session.
+	/// The program, arguments and directory it started with come back with
+	/// it.
 	fn spawn_term(
 		&mut self,
 		spawn: &Spawn,
@@ -4092,7 +4096,7 @@ impl Daemon {
 		window: &str,
 		resume_file: Option<&Path>,
 		extra_env: &[(String, String)],
-		session: Option<&screen::SessionEnv>,
+		desktop: Option<&screen::SessionEnv>,
 	) -> Result<Spawned, String> {
 		let settings = Settings::load();
 		let (mut program, mut args) = if spawn.program.is_empty() {
@@ -4157,13 +4161,13 @@ impl Daemon {
 			.map(String::as_str)
 			.collect();
 		let mut base_env = stencil_login::env::pane(&program, &argv);
-		if let (Some(base), Some(session)) = (&mut base_env, session) {
+		if let (Some(base), Some(desktop)) = (&mut base_env, desktop) {
 			// A stale X authority file or compositor socket can be as wrong
 			// as a missing display. Replace the session together.
 			let base = base.to_mut();
 			base.retain(|(name, _)| !screen::SessionEnv::allows(name));
 			base.extend(
-				session
+				desktop
 					.vars()
 					.iter()
 					.map(|(name, value)| (name.clone(), value.clone())),

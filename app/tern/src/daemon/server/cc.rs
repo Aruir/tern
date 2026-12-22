@@ -468,6 +468,7 @@ impl Daemon {
 			password: None,
 			shadow: None,
 			cc: Some(CcPane { gateway, tmux, gone, bracketed }),
+			desktop: None,
 			limits: None,
 			seq: 0,
 			sent: Replay::default(),

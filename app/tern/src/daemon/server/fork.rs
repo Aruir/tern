@@ -186,9 +186,9 @@ impl Daemon {
 			limits,
 			reopens: None,
 		};
-		let identity = source.identity.clone();
+		let (identity, desktop) = (source.identity.clone(), source.desktop.clone());
 		self
-			.start(&spawn, identity, window.clone())
+			.start_with(&spawn, identity, window.clone(), None, desktop)
 			.map_err(ForkError::Failed)?;
 		if let Some(p) = self.panes.get_mut(&pane)
 			&& let Some(line) = typed

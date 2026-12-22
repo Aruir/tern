@@ -608,11 +608,11 @@ impl Daemon {
 		restart: Restart,
 		identity: Identity,
 		window: String,
-		session: Option<&screen::SessionEnv>,
+		desktop: Option<Arc<screen::SessionEnv>>,
 	) -> Result<(), String> {
 		let Restart { program, args, cwd, typed, resume_file, .. } = restart;
 		let spawn = Spawn { program, args, cwd, ..spawn };
-		if let Err(error) = self.start_with(&spawn, identity, window, resume_file.as_deref(), session)
+		if let Err(error) = self.start_with(&spawn, identity, window, resume_file.as_deref(), desktop)
 		{
 			if let Some(path) = resume_file {
 				let _ = std::fs::remove_file(path);

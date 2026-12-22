@@ -101,6 +101,10 @@ pub(super) struct Pane {
 	/// a user's pane like any other, but for the state file, which leaves
 	/// it out (tmux keeps the pane).
 	pub(super) cc:            Option<cc::CcPane>,
+	/// The graphical session of the local window that started it, which its
+	/// program keeps when it wakes or forks; `None` for one started from
+	/// elsewhere or brought back by a daemon that started since.
+	pub(super) desktop:       Option<Arc<screen::SessionEnv>>,
 	/// Its tab's resource ceilings, whose sandbox its program runs in
 	/// ([`Spawn::limits`]).
 	pub(super) limits:        Option<TabLimits>,

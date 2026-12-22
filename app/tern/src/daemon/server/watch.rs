@@ -633,6 +633,7 @@ impl Daemon {
 			password: None,
 			shadow: Some(Shadow { helper: id, tmux, probe: Some(Probe::default()), gone, writer }),
 			cc: None,
+			desktop: None,
 			limits: None,
 			seq: 0,
 			sent: Replay::default(),

@@ -53,27 +53,28 @@ pub(super) struct Client {
 /// What a connection is: its reply queue, protocol and who it is.
 pub(super) struct Conn {
 	/// Its byte-budgeted reply queue, shared with its workers.
-	pub(super) tx:                Outbox,
+	pub(super) tx:       Outbox,
 	/// It said hello with the right version.
-	pub(super) ready:             bool,
+	pub(super) ready:    bool,
 	/// The protocol level its hello gave ([`wire::VERSION`] of its build).
-	pub(super) version:           u32,
+	pub(super) version:  u32,
 	/// Who it is: what the network service verified, else the daemon's
 	/// own user.
-	pub(super) identity:          Identity,
+	pub(super) identity: Identity,
 	/// What it is (a hello the network service stamped is remote).
-	pub(super) kind:              ClientKind,
-	/// The graphical session reported by this local window, for its own spawns.
-	pub(super) graphical_session: Option<Arc<screen::SessionEnv>>,
+	pub(super) kind:     ClientKind,
+	/// The graphical session this local window named, for the panes it starts
+	/// ([`Pane::desktop`]).
+	pub(super) desktop:  Option<Arc<screen::SessionEnv>>,
 	/// When it said hello, in milliseconds since the Unix epoch.
-	pub(super) since:             u64,
+	pub(super) since:    u64,
 	/// The process at the other end, where the system says: a restart ends
 	/// it when the window hangs ([`restart`]).
-	pub(super) pid:               Option<u32>,
+	pub(super) pid:      Option<u32>,
 	/// A JSON script ([`json`]): it says only hello and its ops, so it hears
 	/// only its welcome and their answers, through [`Self::frame`] (forks
 	/// through [`json::fork_answer`]).
-	pub(super) json:              bool,
+	pub(super) json:     bool,
 }
 
 /// A connection's window key: which it shows, its id block and the
@@ -475,7 +476,7 @@ impl Client {
 				version: 0,
 				identity,
 				kind: ClientKind::Window,
-				graphical_session: None,
+				desktop: None,
 				since: 0,
 				pid,
 				json: false,

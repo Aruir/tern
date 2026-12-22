@@ -3982,6 +3982,7 @@ pub(super) fn fed_pane(daemon: &mut Daemon, pane: u64, window: &str) {
 		password: None,
 		shadow: None,
 		cc: None,
+		desktop: None,
 		limits: None,
 		seq: 0,
 		sent: Replay::default(),
@@ -5756,6 +5757,10 @@ fn sleepy_daemon(dir: &Path, command: &str) -> (Wakeup, Daemon, Frames, PathBuf)
 	)
 	.unwrap();
 	let window = hello_at(&mut daemon, 1, wire::VERSION);
+	let desktop = [("WAYLAND_DISPLAY", "wayland-sleepy")]
+		.into_iter()
+		.collect();
+	daemon.request(1, Request::GraphicalSession(desktop));
 	daemon.note(Note::Request(1, Request::Surfaces {
 		enabled:       true,
 		dark:          false,
@@ -5924,6 +5929,25 @@ fn a_sleeping_pane_answers_asleep_and_wakes_with_what_was_typed() {
 			.iter()
 			.any(|r| matches!(r, Reply::Waking { pane: 7, .. }))
 	);
+}
+
+/// The daemon may have no graphical session of its own to wake it in.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_woken_pane_keeps_the_graphical_session_it_started_in() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let command = format!(
+		"printf %s \"$WAYLAND_DISPLAY\" > display.tmp; mv display.tmp display; exec {CHAT_PROGRAM}"
+	);
+	let (wakeup, mut daemon, _window, _session) = sleepy_daemon(dir.path(), &command);
+	daemon.note(Note::Request(1, Request::Hibernate { id: 1, pane: 7 }));
+	settle_sleep(&mut daemon, &wakeup);
+	assert!(daemon.panes[&7].is_hibernated());
+	daemon
+		.note(Note::Request(1, Request::Input { pane: 7, bytes: Bytes::from_static(b"hello\r") }));
+	settle_sleep(&mut daemon, &wakeup);
+	let display = std::fs::read_to_string(dir.path().join("display")).expect("it woke");
+	assert_eq!(display, "wayland-sleepy");
 }
 
 #[test]

@@ -2041,6 +2041,7 @@ impl Daemon {
 		let (cols, rows, pixels, keep_open) = (meta.cols, meta.rows, meta.pixels, meta.keep_open);
 		let (identity, window, prompt, limits) =
 			(p.identity.clone(), p.window.clone(), p.prompt, p.limits);
+		let desktop = p.desktop.clone();
 		let kept_shell_started = h.kept_shell_started;
 		if let Some(shell) = h.kept_shell.as_ref()
 			&& kept_shell_replaced(shell, kept_shell_started, &program)
@@ -2098,7 +2099,14 @@ impl Daemon {
 				} else {
 					vec![(String::from(RESUME_ENV), String::from("1"))]
 				};
-				match self.spawn_term(&spawn, &identity, &window, resume_file.as_deref(), &env, None) {
+				match self.spawn_term(
+					&spawn,
+					&identity,
+					&window,
+					resume_file.as_deref(),
+					&env,
+					desktop.as_deref(),
+				) {
 					Ok(spawned) => (spawned.term, None, None, scoped.or(launch.typed), resume_file),
 					Err(error) => {
 						if let Some(path) = resume_file {
@@ -2694,6 +2702,7 @@ impl Daemon {
 			password:      None,
 			shadow:        None,
 			cc:            None,
+			desktop:       None,
 			limits:        saved.limits,
 			seq:           0,
 			sent:          Replay::default(),

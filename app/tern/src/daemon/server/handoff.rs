@@ -401,6 +401,7 @@ impl Daemon {
 				password: None,
 				shadow: None,
 				cc: None,
+				desktop: None,
 				limits: saved.limits,
 				// A new run counts afresh: its windows take every screen again.
 				seq: 0,
