@@ -221,6 +221,7 @@ Every window handler receives a `cx` that is valid only for that call (see
 | `cx:command(id)` | Runs a built-in command by id; overrides don't run. |
 | `cx:pick(opts)` | Asks the user to choose one of `opts.items` over the focused pane; an awaitable of the chosen item, `nil` when dismissed ([Asking the user](../reference/api-window.md#asking-the-user)). |
 | `cx:prompt(opts?)` | Asks the user to type a line over the focused pane; an awaitable of the text, `nil` when dismissed. |
+| `cx:dismiss(question)` | Takes back a `cx:pick` or `cx:prompt` still showing, given its awaitable ([Taking a question back](../reference/api-window.md#taking-a-question-back)). |
 | `cx:toast(level, text, sub?)` | Shows a toast; `level` is `"success"`, `"info"`, `"warning"` or `"error"`. |
 | `cx:copy(text)` | Puts `text` on the clipboard. |
 | `cx.session` | The window's panes and tabs ([Layout and Workspaces](layout.md#reading-the-session)). |

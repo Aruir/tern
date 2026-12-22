@@ -2,7 +2,8 @@
 //! asking the user to choose one of a plugin's items or to type a line
 //! ([`picker::ask`]). Each returns an awaitable the answer settles: the
 //! chosen item (the very table passed in) or the typed text, `nil` when the
-//! user dismissed the picker.
+//! user dismissed the picker or the plugin took the question back with
+//! `cx:dismiss`.
 
 use mlua::{AnyUserData, Lua, Table, UserDataMethods, Value};
 use tern_icons::Icon;
@@ -11,10 +12,10 @@ use tern_plugins::vm::Awaitable;
 use super::{Cx, borrow};
 use crate::view::{
 	Tern,
-	picker::{self, Answer, Ask, Item, Question},
+	picker::{self, Answer, Ask, Item, Question, Ticket},
 };
 
-/// Registers `pick` and `prompt` on the window `cx`.
+/// Registers `pick`, `prompt` and `dismiss` on the window `cx`.
 pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 	methods.add_method("pick", |lua, cx, opts: Table| {
 		let icon = icon(Some(&opts))?;
@@ -80,10 +81,21 @@ pub(super) fn methods<'a, M: UserDataMethods<Cx<'a>>>(methods: &mut M) {
 			_ => Ok(Value::Nil),
 		})
 	});
+	methods.add_method("dismiss", |_, cx, question: AnyUserData| {
+		// Anything but an awaitable raises; one that asked nothing has no
+		// ticket.
+		question.borrow::<Awaitable>()?;
+		let Some(ticket) = question.user_value::<Option<u64>>()? else {
+			return Ok(false);
+		};
+		let mut app = borrow(&cx.app)?;
+		Ok(picker::withdraw(&mut app, Ticket(ticket)))
+	});
 }
 
 /// Shows `ask` and returns an awaitable of `kind` that its answer settles
-/// with what `value` makes of it.
+/// with what `value` makes of it. The awaitable's user value is the
+/// question's [`Ticket`]: its own id is unique only within its VM.
 fn show(
 	lua: &Lua,
 	app: &mut Tern,
@@ -94,10 +106,11 @@ fn show(
 	let data = Awaitable::hold(lua, kind)?;
 	let id = data.borrow::<Awaitable>()?.id;
 	let lua = lua.clone();
-	picker::ask(app, ask, move |answer| {
+	let Ticket(ticket) = picker::ask(app, ask, move |answer| {
 		let result = value(&lua, answer).map_err(|e| e.to_string());
 		Awaitable::settle(&lua, id, result);
 	});
+	data.set_user_value(ticket)?;
 	Ok(data)
 }
 
@@ -121,7 +134,7 @@ fn named(name: Option<String>) -> Option<Icon> {
 mod tests {
 	use std::{path::PathBuf, time::Duration};
 
-	use mlua::{AnyUserData, Value};
+	use mlua::{AnyUserData, MultiValue, Value};
 	use tern_plugins::{
 		clock::Clock,
 		vm::{Awaitable, Context, Owner, Profile, Setup, Vm},
@@ -225,6 +238,103 @@ mod tests {
 			panic!("the typed text");
 		};
 		assert_eq!(text.to_str().expect("utf-8"), "feature/ask");
+	}
+
+	/// Asks `code` from a handler that counts the question's callbacks in
+	/// `settled`, and keeps its awaitable as the global `name`.
+	fn ask(vm: &Vm, app: &mut Tern, name: &str, code: &str) -> AnyUserData {
+		run(
+			vm,
+			app,
+			&format!(
+				"{name} = {code}
+				settled = settled or 0
+				{name}:next(function(answer) settled += 1; last = answer end)
+				return {name}"
+			),
+		)
+		.expect(code)
+	}
+
+	/// How often the callbacks of [`ask`] ran so far, and whether the last
+	/// got nil.
+	fn settled(vm: &Vm, app: &mut Tern) -> (u32, bool) {
+		for ready in vm.ready() {
+			ready
+				.func
+				.call::<()>(MultiValue::from_vec(ready.args))
+				.expect("callback");
+		}
+		run(vm, app, "return settled, last == nil").expect("count")
+	}
+
+	const PICK: &str = "cx:pick({ items = { { label = 'origin' }, { label = 'upstream' } } })";
+
+	#[test]
+	fn dismissing_a_showing_question_settles_it_once_with_nil() {
+		let (_dir, vm, mut app) = setup("dismiss");
+		for (n, code) in [(1, PICK), (2, "cx:prompt({ value = 'draft' })")] {
+			let data = ask(&vm, &mut app, "a", code);
+			picker::set_query(&mut app, "o");
+			assert!(run::<bool>(&vm, &mut app, "return cx:dismiss(a)").expect("dismiss"), "{code}");
+			assert!(!picker::is_open(&app), "{code}");
+			assert!(matches!(answer(&vm, &data), Some(Value::Nil)), "{code}: nothing submitted");
+			assert!(!run::<bool>(&vm, &mut app, "return cx:dismiss(a)").expect("again"), "{code}");
+			assert_eq!(settled(&vm, &mut app), (n, true), "{code}");
+		}
+	}
+
+	#[test]
+	fn dismissing_a_settled_question_leaves_the_picker_that_followed_it() {
+		let (_dir, vm, mut app) = setup("stale");
+		ask(&vm, &mut app, "a", PICK);
+		let b = ask(&vm, &mut app, "b", "cx:prompt()");
+		picker::set_query(&mut app, "typed");
+		let focused = app.ui.focused();
+		assert!(focused.is_some());
+		assert!(!run::<bool>(&vm, &mut app, "return cx:dismiss(a)").expect("replaced"));
+		assert!(picker::is_open(&app));
+		assert_eq!(app.ui.focused(), focused, "the newer question keeps the keyboard");
+		assert!(answer(&vm, &b).is_none());
+		picker::choose_selected(&mut app, false);
+		assert!(matches!(answer(&vm, &b), Some(Value::String(text)) if text == "typed"));
+
+		// An answered question, then Tern's own picker.
+		picker::open_style(&mut app);
+		assert!(!run::<bool>(&vm, &mut app, "return cx:dismiss(b)").expect("answered"));
+		assert!(picker::is_open(&app));
+	}
+
+	#[test]
+	fn dismissing_reaches_no_other_plugin_or_window() {
+		let (_dir, vm, mut app) = setup("mine");
+		let (_other_dir, other, mut elsewhere) = setup("other");
+		// Both VMs number their awaitables alike.
+		let mine = ask(&vm, &mut app, "a", PICK);
+		let theirs = ask(&other, &mut elsewhere, "a", PICK);
+		let id = |data: &AnyUserData| data.borrow::<Awaitable>().expect("awaitable").id;
+		assert_eq!(id(&mine), id(&theirs));
+		assert!(run::<bool>(&vm, &mut app, "return cx:dismiss(a)").expect("dismiss"));
+		assert!(picker::is_open(&elsewhere), "the other window still asks");
+		assert!(answer(&other, &theirs).is_none());
+
+		// The other plugin asks in this window too; the stale handle has its
+		// question's id but not its question.
+		let theirs = ask(&other, &mut app, "b", PICK);
+		assert!(!run::<bool>(&vm, &mut app, "return cx:dismiss(a)").expect("stale"));
+		assert!(picker::is_open(&app));
+		assert!(answer(&other, &theirs).is_none());
+	}
+
+	#[test]
+	fn dismissing_what_asked_nothing_closes_nothing() {
+		let (_dir, vm, mut app) = setup("foreign");
+		ask(&vm, &mut app, "a", PICK);
+		assert!(!run::<bool>(&vm, &mut app, "return cx:dismiss(tern.sleep(1))").expect("sleep"));
+		for code in ["cx:dismiss(cx)", "cx:dismiss(1)", "cx:dismiss()"] {
+			run::<()>(&vm, &mut app, code).expect_err(code);
+		}
+		assert!(picker::is_open(&app));
 	}
 
 	#[test]

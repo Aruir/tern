@@ -2815,6 +2815,10 @@ declare extern type WindowCx with
 	--- Asks the user to type a line in a field over the focused pane; resolves with the text,
 	--- nil when the user dismissed it.
 	function prompt(self, opts: PromptOptions?): Awaitable<string?>
+	--- Takes back a question of this plugin's: closes the picker if it still shows the one `pick` or
+	--- `prompt` returned `question` for, which resolves with nil. True when it did; false, touching nothing,
+	--- once that question was answered, dismissed or replaced.
+	function dismiss(self, question: Awaitable<any>): boolean
 	--- Shows a toast; `sub` is a secondary line.
 	function toast(self, level: ToastLevel, text: string, sub: string?): ()
 	--- Plugins only: posts a system notification under Tern's name while Tern is not the active app; true when it

@@ -52,7 +52,8 @@
 //! - **Plugin questions** ([`ask`], a plugin's `cx:pick` and `cx:prompt`): the
 //!   plugin's items to choose from, or a line to type, over the focused pane
 //!   without dimming the window. The answer goes back to the plugin; closing
-//!   the picker any other way answers `None`.
+//!   the picker any other way, the plugin's own [`withdraw`] included, answers
+//!   `None`.
 //! - **Host path asks** ([`pick_path`], [`super::pathask`] off this machine):
 //!   the file browser over the asked host's files ([`Browse::Pick`]), the host
 //!   named on the path line. Open lists directories and the files with the
@@ -71,6 +72,7 @@ use std::{
 	mem,
 	path::{Path, PathBuf},
 	rc::Rc,
+	sync::atomic::{AtomicU64, Ordering},
 };
 
 use stencil_i18n::{LanguagePref, Locale, available_locales, system_locales, tr};
@@ -223,9 +225,21 @@ pub enum Answer {
 }
 
 /// Takes the answer to a plugin's question once its picker closes: `None`
-/// when it was dismissed (Esc, a press outside, another picker or the
-/// palette taking its place).
+/// when it was dismissed (Esc, a press outside, [`withdraw`], another picker
+/// or the palette taking its place).
 pub type Reply = Box<dyn FnOnce(Option<Answer>)>;
+
+/// Names one plugin question ([`ask`]) for [`withdraw`]; unique in the
+/// process, so no other plugin, window or later question shares it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ticket(pub u64);
+
+impl Ticket {
+	fn next() -> Self {
+		static NEXT: AtomicU64 = AtomicU64::new(1);
+		Self(NEXT.fetch_add(1, Ordering::Relaxed))
+	}
+}
 
 /// What the open picker picks.
 #[derive(Clone, Debug)]
@@ -387,8 +401,8 @@ pub struct Picker {
 	opaque:   bool,
 	/// Last corrections installed on the document root.
 	colors:   crate::settings::ColorAdjustments,
-	/// Takes the answer to a plugin's question ([`ask`]).
-	reply:    Option<Reply>,
+	/// The open plugin question and what takes its answer ([`ask`]).
+	reply:    Option<(Ticket, Reply)>,
 	/// The open host path ask.
 	asked:    Option<PathPick>,
 	/// The host windows Switch host window… lists.
@@ -974,11 +988,12 @@ pub fn open_snippets(app: &mut Tern, block_id: u64, defs: Vec<stencil_code::Snip
 }
 
 /// Asks a plugin's question over the focused pane; `reply` takes the answer
-/// once the picker closes.
+/// once the picker closes. The returned ticket takes the question back
+/// ([`withdraw`]).
 ///
 /// The card sits across the pane near its top and the window stays
 /// undimmed; without a pane on screen it is centered over the dimmed window.
-pub fn ask(app: &mut Tern, ask: Ask, reply: impl FnOnce(Option<Answer>) + 'static) {
+pub fn ask(app: &mut Tern, ask: Ask, reply: impl FnOnce(Option<Answer>) + 'static) -> Ticket {
 	let Ask { placeholder, icon, action, question } = ask;
 	let (mode, value) = match question {
 		Question::Items(items) => (Mode::Items(items.into()), None),
@@ -990,7 +1005,8 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: impl FnOnce(Option<Answer>) + 'stati
 		(Some(_), true) => tr!("stage.picker.enter_text"),
 	};
 	open(app, mode, icon, &label, &placeholder);
-	app.picker.reply = Some(Box::new(reply));
+	let ticket = Ticket::next();
+	app.picker.reply = Some((ticket, Box::new(reply)));
 	let (root, input, list) = (app.picker.root, app.picker.input(), app.picker.list().root);
 	match value {
 		Some(value) => {
@@ -1014,6 +1030,22 @@ pub fn ask(app: &mut Tern, ask: Ask, reply: impl FnOnce(Option<Answer>) + 'stati
 		app.ui.remove_class(root, "anchored");
 	}
 	super::dock::sync_queries(app);
+	ticket
+}
+
+/// Closes the picker as dismissed if it still asks the question `ticket`
+/// names; whether it did. An answered or replaced question's ticket leaves
+/// whatever is open alone.
+pub fn withdraw(app: &mut Tern, ticket: Ticket) -> bool {
+	let asking = app
+		.picker
+		.reply
+		.as_ref()
+		.is_some_and(|&(open, _)| open == ticket);
+	if asking {
+		cancel(app);
+	}
+	asking
 }
 
 /// Asks host path ask `ask` in the file browser over its host's files
@@ -1191,7 +1223,7 @@ fn dismiss(app: &mut Tern) {
 	}
 	stencil_kit::motion::leave(&mut app.ui, root, move |ui| ui.set_attr(root, "hidden", true));
 	app.ui.blur();
-	if let Some(reply) = app.picker.reply.take() {
+	if let Some((_, reply)) = app.picker.reply.take() {
 		reply(None);
 	}
 	if let Some(ask) = app.picker.asked.take() {
@@ -1212,7 +1244,7 @@ fn answer_path(app: &mut Tern, path: PathBuf) {
 fn answer(app: &mut Tern, answer: Answer) {
 	let reply = app.picker.reply.take();
 	close(app);
-	if let Some(reply) = reply {
+	if let Some((_, reply)) = reply {
 		reply(Some(answer));
 	}
 }

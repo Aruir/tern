@@ -1190,6 +1190,7 @@ declare extern type WindowCx with
 	function ask_carly(self, text: string): ()
 	function pick(self, opts: PickOptions): Awaitable<PickItem?>
 	function prompt(self, opts: PromptOptions?): Awaitable<string?>
+	function dismiss(self, question: Awaitable<any>): boolean
 	function toast(self, level: ToastLevel, text: string, sub: string?): ()
 	function notify(self, opts: NotifyOptions): boolean
 	function remove_notification(self, id: string?): ()
@@ -1236,6 +1237,7 @@ running raises `cx is already in use`.
 | `cx:ask_carly(text)` | Opens Carly and asks a shown question from any window-plugin context, including callbacks, exports and Carly itself | Empty question |
 | `cx:pick(opts)` | [Asks the user](#asking-the-user) to choose one of `opts.items` in a picker over the focused pane; resolves with the chosen item, `nil` when dismissed | `cx:pick: items is missing`, `cx:pick: items is empty`, `cx:pick: item <n> is not a table`, `cx:pick: item <n> has no label` |
 | `cx:prompt(opts?)` | [Asks the user](#asking-the-user) to type a line in a field over the focused pane; resolves with the text, `nil` when dismissed | |
+| `cx:dismiss(question)` | [Takes back](#taking-a-question-back) the question `cx:pick` or `cx:prompt` returned; `true` when it was still showing | |
 | `cx:toast(level, text, sub?)` | Shows a toast in this window; `sub` is a second line | ``unknown toast level `<level>` (success, info, warning or error)`` |
 | `cx:notify(opts)` | [Posts a system notification](#system-notifications) under Tern's name while Tern is not the active app; `true` when it posted, `false` while Tern is active (nothing posts: toast instead) | `cx:notify: title is missing`, `cx:notify: only plugins post notifications` (Carly) |
 | `cx:remove_notification(id?)` | Takes back this plugin's notification `id` (default `""`), shown or not | `cx:notify: only plugins post notifications` (Carly) |
@@ -1382,6 +1384,30 @@ tern.command({
 		end)
 	end,
 })
+```
+
+#### Taking a question back
+
+`cx:dismiss(question)` takes the awaitable `cx:pick` or `cx:prompt` returned
+and closes its picker as Esc would: the question resolves with `nil`, and
+text typed so far is dropped. It returns `true` when it closed the picker.
+Once the question was answered, dismissed or replaced it returns `false` and
+does nothing, so a late call never closes a newer question, another plugin's
+or Tern's own picker, or one in another window.
+
+```lua
+-- Inside a handler with `cx`: a choice that only makes sense for 30 seconds.
+local question = cx:pick({ placeholder = "Retry on…", items = { { label = "staging" }, { label = "production" } } })
+question:next(function(target, _err, cx)
+	if target and cx then
+		cx:toast("info", "Retrying on " .. target.label)
+	end
+end)
+tern.sleep(30000):next(function(_, _err, cx)
+	if cx then
+		cx:dismiss(question)
+	end
+end)
 ```
 
 ### Documents cx

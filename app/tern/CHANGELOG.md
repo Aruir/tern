@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- Window plugins can take back a picker or prompt they opened, such as when its host disconnects (`cx:dismiss`)
+
 ## 1.0.2
 
 ### Breaking Changes
