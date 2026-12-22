@@ -43,9 +43,10 @@ impl Daemon {
 		spawn: &Spawn,
 		identity: Identity,
 		window: String,
+		session: Option<&screen::SessionEnv>,
 	) -> Result<(), String> {
 		let Some(mut closed) = spawn.reopens.and_then(|id| self.take_closed(id)) else {
-			return self.start(spawn, identity, window);
+			return self.start_with(spawn, identity, window, None, session);
 		};
 		// The plugins' `reopen` filters and its resume file name the new block.
 		closed.pane = spawn.pane;
@@ -58,9 +59,9 @@ impl Daemon {
 			if let Some(path) = restart.resume_file {
 				let _ = std::fs::remove_file(path);
 			}
-			return self.start(spawn, identity, window);
+			return self.start_with(spawn, identity, window, None, session);
 		}
-		self.start_restart(spawn.clone(), restart, identity, window)
+		self.start_restart(spawn.clone(), restart, identity, window, session)
 	}
 
 	/// Takes kept closed pane `pane` ([`Self::keep_closed`]); `None` when

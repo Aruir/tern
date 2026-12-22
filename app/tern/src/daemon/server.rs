@@ -2544,6 +2544,14 @@ impl Daemon {
 					self.tell_sight();
 				}
 			},
+			Request::GraphicalSession(session) => {
+				if cfg!(target_os = "linux")
+					&& let Some(client) = self.clients.get_mut(&from)
+					&& client.conn.kind == ClientKind::Window
+				{
+					client.conn.graphical_session = session.has_display().then(|| Arc::new(session));
+				}
+			},
 			Request::Spawn(spawn) => {
 				self.spend(from);
 				self.spawn(from, &spawn, false, 0);
@@ -3345,6 +3353,7 @@ impl Daemon {
 			return;
 		};
 		client.conn.kind = kind;
+		client.conn.graphical_session = None;
 		if let Some(identity) = identity {
 			client.conn.identity = identity;
 		}
@@ -3575,7 +3584,11 @@ impl Daemon {
 		let window = current.map_or_else(|| self.window_of(from), |p| p.window.clone());
 		let replacing_block =
 			(restart && current.is_some() && spawn.plugin.is_some()).then(|| window.clone());
-		match self.start_reopened(spawn, identity, window) {
+		let session = self
+			.clients
+			.get(&from)
+			.and_then(|client| client.conn.graphical_session.clone());
+		match self.start_reopened(spawn, identity, window, session.as_deref()) {
 			Ok(()) => self.started(spawn.pane, from, skip, restart_id),
 			Err(error) => {
 				tracing::error!(id = spawn.pane, error = %error, "cannot spawn pane process");
@@ -3989,18 +4002,18 @@ impl Daemon {
 	/// When the block type is unknown here, or the pseudoterminal or the
 	/// program cannot start.
 	fn start(&mut self, spawn: &Spawn, identity: Identity, window: String) -> Result<(), String> {
-		self.start_with(spawn, identity, window, None)
+		self.start_with(spawn, identity, window, None, None)
 	}
 
-	/// Like [`Self::start`], optionally passing a private one-time
-	/// `TERN_RESUME_FILE` for a restored shell pane to execute at its first
-	/// prompt.
+	/// Like [`Self::start`], with the requesting window's graphical session
+	/// and the one-time `TERN_RESUME_FILE` for a restored shell, when given.
 	fn start_with(
 		&mut self,
 		spawn: &Spawn,
 		identity: Identity,
 		window: String,
 		resume_file: Option<&Path>,
+		session: Option<&screen::SessionEnv>,
 	) -> Result<(), String> {
 		let _span = tracing::debug_span!("pane_spawn", id = spawn.pane).entered();
 		let instance = self.panes.get(&spawn.pane).map_or(1, |p| p.instance + 1);
@@ -4012,7 +4025,7 @@ impl Daemon {
 			return self.start_block(spawn, launch, identity, window, instance);
 		}
 		let Spawned { term, program, args, cwd } =
-			self.spawn_term(spawn, &identity, &window, resume_file, &[])?;
+			self.spawn_term(spawn, &identity, &window, resume_file, &[], session)?;
 		tracing::debug!(
 			id = spawn.pane,
 			program = %program,
@@ -4070,9 +4083,8 @@ impl Daemon {
 
 	/// Starts `spawn`'s program (not a plugin block) for `identity` in
 	/// window key `window` on a terminal of its own, its output waking the
-	/// loop for its pane: with the one-time `resume_file` and `extra_env`
-	/// set. The program, arguments and directory it started with come back
-	/// with it.
+	/// loop for its pane. Only the requesting local window's `session`
+	/// replaces the daemon's graphical environment for this child.
 	fn spawn_term(
 		&mut self,
 		spawn: &Spawn,
@@ -4080,6 +4092,7 @@ impl Daemon {
 		window: &str,
 		resume_file: Option<&Path>,
 		extra_env: &[(String, String)],
+		session: Option<&screen::SessionEnv>,
 	) -> Result<Spawned, String> {
 		let settings = Settings::load();
 		let (mut program, mut args) = if spawn.program.is_empty() {
@@ -4143,7 +4156,19 @@ impl Daemon {
 			.iter()
 			.map(String::as_str)
 			.collect();
-		let base_env = stencil_login::env::pane(&program, &argv);
+		let mut base_env = stencil_login::env::pane(&program, &argv);
+		if let (Some(base), Some(session)) = (&mut base_env, session) {
+			// A stale X authority file or compositor socket can be as wrong
+			// as a missing display. Replace the session together.
+			let base = base.to_mut();
+			base.retain(|(name, _)| !screen::SessionEnv::allows(name));
+			base.extend(
+				session
+					.vars()
+					.iter()
+					.map(|(name, value)| (name.clone(), value.clone())),
+			);
+		}
 		// Opened from another machine, `pbcopy` copies to that machine's
 		// clipboard.
 		#[cfg(all(unix, hosts))]
@@ -4212,6 +4237,7 @@ struct Spawned {
 const fn request_kind(request: &Request) -> &'static str {
 	match request {
 		Request::Hello { .. } => "hello",
+		Request::GraphicalSession(_) => "graphical_session",
 		Request::Spawn(_) => "spawn",
 		Request::RestartPane { .. } => "restart_pane",
 		Request::Input { .. } => "input",

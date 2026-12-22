@@ -35,21 +35,27 @@ pub const AUDIO_FRAME: usize = 960;
 /// The variables that say which graphical session a Linux process is in:
 /// where its compositor, X server and D-Bus session bus are, and what
 /// desktop it is.
-const SESSION_VARS: [&str; 7] = [
+const SESSION_VARS: &[&str] = &[
 	"WAYLAND_DISPLAY",
 	"DISPLAY",
+	"XAUTHORITY",
 	"XDG_SESSION_TYPE",
+	"XDG_SESSION_DESKTOP",
+	"XDG_SESSION_CLASS",
+	"XDG_SESSION_ID",
 	"XDG_CURRENT_DESKTOP",
 	"DBUS_SESSION_BUS_ADDRESS",
 	"XDG_RUNTIME_DIR",
 	"HYPRLAND_INSTANCE_SIGNATURE",
+	"SWAYSOCK",
+	"I3SOCK",
+	"NIRI_SOCKET",
 ];
 
 /// A graphical session on a Linux host, as a process in it names it.
 ///
-/// The variables are `WAYLAND_DISPLAY`, `DISPLAY`, `XDG_SESSION_TYPE`,
-/// `XDG_CURRENT_DESKTOP`, `DBUS_SESSION_BUS_ADDRESS`, `XDG_RUNTIME_DIR` and
-/// `HYPRLAND_INSTANCE_SIGNATURE`.
+/// Only allowlisted display, desktop, compositor and session bus variables
+/// are accepted, including when decoded from a peer.
 ///
 /// A host shares the session its own process is in unless the viewer names
 /// one ([`Open::session`]): a host started before the compositor (a daemon
@@ -68,22 +74,41 @@ impl SessionEnv {
 			.collect()
 	}
 
+	/// Whether `name` belongs to the graphical session rather than the login
+	/// environment.
+	pub fn allows(name: &str) -> bool {
+		SESSION_VARS.contains(&name)
+	}
+
+	/// Set variables to pass to a process in this session.
+	pub const fn vars(&self) -> &BTreeMap<String, String> {
+		&self.0
+	}
+
 	/// Variable `name`, when the session sets it.
 	pub fn get(&self, name: &str) -> Option<&str> {
 		self.0.get(name).map(String::as_str)
 	}
+
+	/// Whether this session names a Wayland compositor or X server.
+	pub fn has_display(&self) -> bool {
+		self.get("WAYLAND_DISPLAY").is_some() || self.get("DISPLAY").is_some()
+	}
 }
 
-/// The session the (name, value) pairs describe; an empty value is a
-/// variable that is not set.
-impl<K: Into<String>, V: Into<String>> FromIterator<(K, V)> for SessionEnv {
+/// The session described by the allowed (name, value) pairs with nonempty,
+/// NUL-free values.
+impl<K: AsRef<str> + Into<String>, V: AsRef<str> + Into<String>> FromIterator<(K, V)>
+	for SessionEnv
+{
 	fn from_iter<I: IntoIterator<Item = (K, V)>>(vars: I) -> Self {
 		Self(
 			vars
 				.into_iter()
 				.filter_map(|(name, value)| {
-					let value: String = value.into();
-					(!value.is_empty()).then(|| (name.into(), value))
+					let text = value.as_ref();
+					(Self::allows(name.as_ref()) && !text.is_empty() && !text.contains('\0'))
+						.then(|| (name.into(), value.into()))
 				})
 				.collect(),
 		)
@@ -624,7 +649,7 @@ impl From<&Request> for pb::Request {
 				lossy:   open.quality.codec == Codec::Jpeg,
 				session: open.session.as_ref().map(|session| pb::SessionEnv {
 					vars: session
-						.0
+						.vars()
 						.iter()
 						.map(|(name, value)| (name.clone(), value.clone()))
 						.collect(),
@@ -960,13 +985,21 @@ mod tests {
 	}
 
 	#[test]
-	fn a_session_env_holds_the_variables_that_are_set() {
-		let session: SessionEnv = [("WAYLAND_DISPLAY", "wayland-1"), ("DISPLAY", "")]
-			.into_iter()
-			.collect();
+	fn a_session_env_accepts_only_usable_graphical_variables() {
+		let session: SessionEnv = [
+			("WAYLAND_DISPLAY", "wayland-1"),
+			("DISPLAY", ""),
+			("XAUTHORITY", "/run/user/7/Xauthority"),
+			("XDG_RUNTIME_DIR", "/run/user/7\0other"),
+			("PATH", "/from/window"),
+		]
+		.into_iter()
+		.collect();
 		assert_eq!(session.get("WAYLAND_DISPLAY"), Some("wayland-1"));
+		assert_eq!(session.get("XAUTHORITY"), Some("/run/user/7/Xauthority"));
 		assert_eq!(session.get("DISPLAY"), None, "an empty variable is not set");
-		assert_eq!(session.get("XDG_SESSION_TYPE"), None);
+		assert_eq!(session.get("XDG_RUNTIME_DIR"), None, "a NUL is not valid in an environment");
+		assert_eq!(session.get("PATH"), None, "not part of the graphical session");
 		// An older viewer names no session; a newer one's survives the wire.
 		let old = pb::Request {
 			kind: Some(request::Kind::Open(request::Open {
@@ -1051,7 +1084,7 @@ mod tests {
 	#[test]
 	fn this_process_names_its_own_session() {
 		let own = SessionEnv::current();
-		for name in SESSION_VARS {
+		for &name in SESSION_VARS {
 			let set = std::env::var(name).ok().filter(|value| !value.is_empty());
 			assert_eq!(own.get(name), set.as_deref(), "{name}");
 		}

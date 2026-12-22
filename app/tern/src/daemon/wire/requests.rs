@@ -57,6 +57,9 @@ pub enum Request {
 		/// `window`.
 		every:    bool,
 	},
+	/// A local Linux window's graphical session for the panes it starts
+	/// ([`GRAPHICAL_SESSION_LEVEL`]).
+	GraphicalSession(stencil_screen::proto::SessionEnv),
 	/// Start a program in a new pane.
 	Spawn(Spawn),
 	/// Replace the current program atomically, asleep or awake

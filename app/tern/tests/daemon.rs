@@ -308,6 +308,103 @@ fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
 	}
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn new_panes_use_only_the_opening_windows_graphical_session() {
+	use std::os::unix::net::UnixStream;
+
+	use stencil_screen::proto::SessionEnv;
+	use tern::daemon::{
+		identity::Identity,
+		wire::{Reply, Request},
+	};
+
+	const SOCKET: &str = "TERN_TEST_GRAPHICAL_PANE_SOCKET";
+	let Some(socket) = std::env::var_os(SOCKET) else {
+		let d = daemon_with("graphical-pane", &[
+			("WAYLAND_DISPLAY", ""),
+			("DISPLAY", ""),
+			("XAUTHORITY", ""),
+			("XDG_SESSION_TYPE", ""),
+			("DBUS_SESSION_BUS_ADDRESS", ""),
+			("SWAYSOCK", "/from-daemon/sway.sock"),
+		]);
+		// Different process environments without changing the test harness's.
+		let child = Command::new(std::env::current_exe().expect("test executable"))
+			.args(["--exact", "daemon::new_panes_use_only_the_opening_windows_graphical_session"])
+			.env(SOCKET, &d.socket)
+			.env("WAYLAND_DISPLAY", "wayland-from-window")
+			.env("DISPLAY", ":79")
+			.env("XAUTHORITY", "/from-window/Xauthority")
+			.env("XDG_SESSION_TYPE", "wayland")
+			.env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/from-window/bus")
+			.env_remove("SWAYSOCK")
+			.env("TERN_TEST_WINDOW_PRIVATE", "not-for-panes")
+			.status()
+			.expect("window test process starts");
+		assert!(child.success(), "window test process: {child}");
+		return;
+	};
+	let socket = Path::new(&socket);
+	let (window, welcome) = connect(socket);
+	let output = tempfile::tempdir().expect("pane output dir");
+	let spawn = |id, name| {
+		let path = output.path().join(name);
+		let args = [
+			"-c",
+			r#"printf '%s\n' "${WAYLAND_DISPLAY:-unset}" "${DISPLAY:-unset}" "${XAUTHORITY:-unset}" "${XDG_SESSION_TYPE:-unset}" "${DBUS_SESSION_BUS_ADDRESS:-unset}" "${SWAYSOCK:-unset}" "${TERN_TEST_WINDOW_PRIVATE:-unset}" > "$1.tmp"; mv "$1.tmp" "$1"; read -r line"#,
+			"sh",
+			path.to_str().expect("UTF-8 path"),
+		];
+		(pane(id, "/bin/sh", &args), path)
+	};
+	let read =
+		|path: &Path| eventually("the pane's environment", || std::fs::read_to_string(path).ok());
+	let local = concat!(
+		"wayland-from-window\n:79\n/from-window/Xauthority\nwayland\n",
+		"unix:path=/from-window/bus\nunset\nunset\n",
+	);
+	let id = welcome.ids + 1;
+	let (fresh, fresh_output) = spawn(id, "local");
+	window.start(fresh);
+	assert_eq!(read(&fresh_output), local);
+	let (replacement, replacement_output) = spawn(id, "restart");
+	window.restart_pane(replacement, Config::default());
+	assert_eq!(read(&replacement_output), local);
+
+	let mut remote = UnixStream::connect(socket).expect("remote service's connection to daemon");
+	remote
+		.set_read_timeout(Some(Duration::from_secs(5)))
+		.expect("timeout");
+	let send = |stream: &mut UnixStream, request: Request| {
+		wire::write_frame(stream, &request.frame().expect("encode")).expect("send");
+	};
+	// As the remote service stamps a window's hello, even on the same host.
+	send(&mut remote, Request::Hello {
+		version:  wire::VERSION,
+		identity: Some(Identity::local()),
+		kind:     ClientKind::Window,
+		window:   welcome.window.unwrap_or_default(),
+		fresh:    false,
+		every:    false,
+	});
+	let reply = wire::read_frame(&mut remote).expect("welcome frame");
+	let Reply::Welcome { ids, .. } = Reply::decode(Bytes::from(reply)).expect("welcome reply")
+	else {
+		panic!("remote window did not get a welcome");
+	};
+	let foreign: SessionEnv = [("WAYLAND_DISPLAY", "wayland-from-remote")]
+		.into_iter()
+		.collect();
+	send(&mut remote, Request::GraphicalSession(foreign));
+	let (foreign, foreign_output) = spawn(ids + 1, "remote");
+	send(&mut remote, Request::Spawn(foreign));
+	assert_eq!(
+		read(&foreign_output),
+		"unset\nunset\nunset\nunset\nunset\n/from-daemon/sway.sock\nunset\n",
+	);
+}
+
 #[test]
 fn a_read_only_client_gets_bounded_thumbnail_pngs_not_source_media() {
 	use stencil_av::thumbnail::MAX_SIDE;

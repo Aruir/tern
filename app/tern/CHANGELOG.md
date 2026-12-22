@@ -35,6 +35,10 @@ versions (`src/changelog.rs`).
 
 - A file dragged from the Files sidebar could land twice, in a chat in another window or in a Markdown document
 
+#### Linux
+
+- Local panes can open desktop apps and find displays even when the session daemon started before the graphical session.
+
 ## 1.0.2
 
 ### Breaking Changes

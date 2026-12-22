@@ -982,6 +982,12 @@ message Request {
     }
   }
 
+  // The graphical session of a local Linux window (level 92). Applies
+  // only to panes that this connection asks the daemon to start.
+  message GraphicalSession {
+    map<string, string> vars = 1;
+  }
+
   oneof kind {
     Hello hello = 1;
     Spawn spawn = 2;
@@ -1112,6 +1118,7 @@ message Request {
     RestartPane restart_pane = 92;
     // Level 85.
     PluginMessage plugin_message = 93;
+    GraphicalSession graphical_session = 94;
   }
   // 71: `Permissions` (level 57), retired: the daemon runs as Tern on macOS.
   reserved 23, 29, 71;

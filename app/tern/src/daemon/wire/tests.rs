@@ -107,6 +107,11 @@ fn every_message_round_trips_through_a_frame() {
 		hello(Some(chain.clone()), ClientKind::Cli, "3"),
 		hello(None, ClientKind::Remote, ""),
 		hello(None, ClientKind::Remote, "ü"),
+		Request::GraphicalSession(
+			[("WAYLAND_DISPLAY", "wayland-1"), ("XAUTHORITY", "/run/user/123/Xauthority")]
+				.into_iter()
+				.collect(),
+		),
 		Request::Spawn(Spawn {
 			pane:      7,
 			cwd:       String::from("/tmp/ü"),

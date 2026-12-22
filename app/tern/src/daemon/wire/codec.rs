@@ -16,6 +16,13 @@ impl From<&Request> for pb::Request {
 					every:    *every,
 				})
 			},
+			Request::GraphicalSession(session) => Kind::GraphicalSession(request::GraphicalSession {
+				vars: session
+					.vars()
+					.iter()
+					.map(|(key, value)| (key.clone(), value.clone()))
+					.collect(),
+			}),
 			Request::Spawn(spawn) => Kind::Spawn(pb::Spawn::from(spawn)),
 			Request::RestartPane { id, spawn } => Kind::RestartPane(request::RestartPane {
 				spawn: Some(pb::Spawn::from(spawn)),
@@ -353,6 +360,7 @@ impl TryFrom<pb::Request> for Request {
 				fresh:    m.fresh,
 				every:    m.every,
 			},
+			Kind::GraphicalSession(m) => Self::GraphicalSession(m.vars.into_iter().collect()),
 			Kind::Spawn(m) => Self::Spawn(m.try_into()?),
 			Kind::RestartPane(m) => Self::RestartPane {
 				id:    m.id,

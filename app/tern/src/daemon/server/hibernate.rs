@@ -2098,7 +2098,7 @@ impl Daemon {
 				} else {
 					vec![(String::from(RESUME_ENV), String::from("1"))]
 				};
-				match self.spawn_term(&spawn, &identity, &window, resume_file.as_deref(), &env) {
+				match self.spawn_term(&spawn, &identity, &window, resume_file.as_deref(), &env, None) {
 					Ok(spawned) => (spawned.term, None, None, scoped.or(launch.typed), resume_file),
 					Err(error) => {
 						if let Some(path) = resume_file {

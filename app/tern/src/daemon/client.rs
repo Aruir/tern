@@ -1365,6 +1365,17 @@ impl Client {
 				stencil_i18n::tr!("daemon.client.did_say_hello",).into_owned(),
 			));
 		};
+		if cfg!(target_os = "linux")
+			&& kind == ClientKind::Window
+			&& version >= wire::GRAPHICAL_SESSION_LEVEL
+		{
+			let session = screen::SessionEnv::current();
+			if session.has_display() {
+				timeout(stream.set_write_timeout(Some(wait)))?;
+				wire::write_frame(&mut stream, &Request::GraphicalSession(session).frame()?)?;
+				timeout(stream.set_write_timeout(None))?;
+			}
+		}
 		let shared = Arc::new(Shared::new(Socket::open(stream.try_clone()?, SEND_BUDGET)?));
 		shared.welcomed(conn, version, room);
 		#[cfg(target_os = "macos")]

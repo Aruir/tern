@@ -138,11 +138,8 @@ message Cursor {
   bytes rgba = 5;
 }
 
-// The graphical session of a viewer running on the host itself: the
-// variables its process has that say where that session's compositor, X
-// server and D-Bus session bus are (`WAYLAND_DISPLAY`, `DISPLAY`,
-// `XDG_SESSION_TYPE`, `XDG_CURRENT_DESKTOP`, `DBUS_SESSION_BUS_ADDRESS`,
-// `XDG_RUNTIME_DIR`, `HYPRLAND_INSTANCE_SIGNATURE`).
+// The graphical session of a viewer running on the host itself: a restricted
+// set of display, desktop, compositor and D-Bus session variables.
 message SessionEnv {
   // Each variable set (and not empty), by name.
   map<string, string> vars = 1;
