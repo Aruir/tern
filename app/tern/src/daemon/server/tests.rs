@@ -3838,6 +3838,105 @@ fn a_network_window_leaves_the_looks_to_this_machines_window() {
 
 #[cfg(unix)]
 #[test]
+fn terminal_color_replies_follow_the_active_viewer_and_survive_its_departure() {
+	use stencil_color::Rgb8;
+
+	let run = tempfile::tempdir().expect("run dir");
+	let (wakeup, notes) = channel().expect("channel");
+	let mut daemon = Daemon::new(&run.path().join("daemon.sock"), Store::new(None), notes);
+	let _dark = welcomed(&mut daemon, 1);
+	let dark = stencil_term::Theme {
+		foreground: Rgb8::new(0xe8, 0xec, 0xf4),
+		background: Rgb8::new(0x15, 0x18, 0x20),
+		..stencil_term::Theme::default()
+	};
+	let light = stencil_term::Theme {
+		foreground: Rgb8::new(0x3b, 0x3b, 0x3b),
+		background: Rgb8::new(0xf8, 0xf8, 0xf8),
+		..dark
+	};
+	let heard_at = run.path().join("heard");
+	let pane = 7;
+	daemon.request(1, Request::Theme(Box::new(dark)));
+	daemon.request(
+		1,
+		Request::Spawn(Spawn {
+			pane,
+			cwd: run.path().display().to_string(),
+			program: String::from("/bin/sh"),
+			args: [
+				"-c",
+				r#"stty raw -echo; : > "$1"; exec cat > "$1""#,
+				"sh",
+				heard_at.to_str().unwrap(),
+			]
+			.map(String::from)
+			.to_vec(),
+			cols: 80,
+			rows: 24,
+			theme: None,
+			keep_open: false,
+			prompt: None,
+			plugin: None,
+			limits: None,
+			reopens: None,
+		}),
+	);
+	run_until(&mut daemon, &wakeup, &[], |_, _| heard_at.exists());
+	let _light = welcomed(&mut daemon, 2);
+	for id in [1, 2] {
+		daemon.request(id, Request::Shown { panes: vec![pane] });
+	}
+	daemon
+		.panes
+		.get_mut(&pane)
+		.unwrap()
+		.term
+		.respond(|s| s.feed(b"\x1b[?2031h"));
+	let query = |daemon: &mut Daemon| {
+		let term = &mut daemon.panes.get_mut(&pane).unwrap().term;
+		term.respond(|s| s.feed(b"\x1b[?996n\x1b]10;?\x07\x1b]11;?\x07"));
+		term.write(b"\n");
+	};
+	daemon.request(1, Request::Focus);
+	daemon.request(2, Request::Theme(Box::new(light)));
+	query(&mut daemon); // Attaching in the background does not take over.
+	daemon.request(2, Request::Focus);
+	query(&mut daemon);
+	daemon.request(1, Request::Focus);
+	query(&mut daemon);
+	daemon.request(2, Request::Focus);
+	query(&mut daemon);
+	daemon.note(Note::Gone(2));
+	query(&mut daemon);
+
+	let _light = welcomed(&mut daemon, 3);
+	daemon.request(3, Request::Shown { panes: vec![pane] });
+	daemon.request(3, Request::Theme(Box::new(light)));
+	daemon.request(3, Request::Focus);
+	query(&mut daemon);
+	daemon.request(3, Request::CloseWindow);
+	query(&mut daemon);
+
+	daemon.request(1, Request::Theme(Box::new(light)));
+	query(&mut daemon); // Appearance still updates with only one viewer.
+
+	let mut received = String::new();
+	run_until(&mut daemon, &wakeup, &[], |_, _| {
+		received = std::fs::read_to_string(&heard_at).unwrap_or_default();
+		received.lines().count() == 8 && received.ends_with('\n')
+	});
+	let dark_query = "\x1b[?997;1n\x1b]10;rgb:e8e8/ecec/f4f4\x07\x1b]11;rgb:1515/1818/2020\x07";
+	let light_query = "\x1b[?997;2n\x1b]10;rgb:3b3b/3b3b/3b3b\x07\x1b]11;rgb:f8f8/f8f8/f8f8\x07";
+	let dark = format!("\x1b[?997;1n{dark_query}");
+	let light = format!("\x1b[?997;2n{light_query}");
+	assert_eq!(received.lines().collect::<Vec<_>>(), [
+		dark_query, &light, &dark, &light, &dark, &light, &dark, &light
+	],);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_pane_two_windows_show_takes_one_windows_size_and_its_surface_hears_only_that() {
 	let run = tempfile::tempdir().expect("run dir");
 	let (wakeup, notes) = channel().expect("channel");

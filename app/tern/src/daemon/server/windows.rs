@@ -241,6 +241,30 @@ pub(super) fn browser_window(
 		.or_else(|| pick_window(clients, focused, remote))
 }
 
+/// Prefer windows showing the pane, then the focused window and the sizing
+/// owner of its key. A remote mirror does not restyle a local user's terminals.
+fn viewer_theme<'a>(
+	clients: &'a HashMap<u64, Client>,
+	windows: &Windows,
+	local: bool,
+	pane: u64,
+	window: &str,
+) -> Option<&'a stencil_term::Theme> {
+	let sizing = windows.sizing.get(window).copied();
+	clients
+		.iter()
+		.filter_map(|(&id, c)| {
+			let theme = c.theme.as_deref()?;
+			(!c.key.closed && c.key.sees(window) && (!local || c.conn.kind == ClientKind::Window))
+				.then(|| {
+					let shown = !c.view.said || c.view.shown.contains(&pane);
+					((shown, windows.focused == Some(id), sizing == Some(id), c.conn.since, id), theme)
+				})
+		})
+		.max_by_key(|&(rank, _)| rank)
+		.map(|(_, theme)| theme)
+}
+
 /// The `id` of each entry of structure `layout`'s `panes` list (none when
 /// it does not read).
 pub(super) fn pane_ids(layout: &str) -> Vec<u64> {
@@ -677,11 +701,10 @@ impl Daemon {
 			return;
 		}
 		client.key.closed = true;
-		if client.key.every {
-			return;
-		}
+		let every = client.key.every;
 		let window = client.key.window.clone();
-		if self.shows(&window) {
+		self.refresh_terminal_themes();
+		if every || self.shows(&window) {
 			return;
 		}
 		let ended: Vec<u64> = self
@@ -756,8 +779,8 @@ impl Daemon {
 			.map_or_default(|c| c.key.window.clone())
 	}
 
-	/// Whether client `from` may say how every pane looks (theme, surface
-	/// settings, scrollback, prompt config and preview): any but a window on
+	/// Whether client `from` may set the host's default theme, surface
+	/// settings, scrollback, prompt config and preview: any but a window on
 	/// another machine ([`ClientKind::Remote`]), which may only while none
 	/// of the daemon's own user's windows is attached, so a phone or
 	/// another computer showing this machine's panes doesn't restyle them
@@ -767,10 +790,35 @@ impl Daemon {
 			.clients
 			.get(&from)
 			.is_some_and(|c| c.conn.kind != ClientKind::Remote)
-			|| !self
-				.clients
-				.values()
-				.any(|c| c.conn.ready && c.conn.kind == ClientKind::Window && !c.key.closed)
+			|| !self.has_local_window()
+	}
+
+	fn has_local_window(&self) -> bool {
+		self
+			.clients
+			.values()
+			.any(|c| c.conn.ready && c.conn.kind == ClientKind::Window && !c.key.closed)
+	}
+
+	/// The active viewer's colors for a new terminal, or `None` when no
+	/// eligible viewer has reported a theme.
+	pub(super) fn terminal_theme(&self, pane: u64, window: &str) -> Option<&stencil_term::Theme> {
+		viewer_theme(&self.clients, &self.windows, self.has_local_window(), pane, window)
+	}
+
+	/// Apply each pane's current viewer theme; an unattended pane keeps its
+	/// colors.
+	pub(super) fn refresh_terminal_themes(&mut self) {
+		let local = self.has_local_window();
+		for (&id, pane) in &mut self.panes {
+			if pane.open
+				&& pane.sleep.is_awake()
+				&& let Some(theme) = viewer_theme(&self.clients, &self.windows, local, id, &pane.window)
+				&& pane.term.screen().palette().theme() != theme
+			{
+				pane.term.respond(|s| s.rebase_theme(*theme));
+			}
+		}
 	}
 
 	/// Client `from`'s sizes apply to its window key's panes from now on (for
@@ -954,6 +1002,7 @@ impl Daemon {
 		}
 		if !moved.is_empty() {
 			keys.push(window.clone());
+			self.refresh_terminal_themes();
 			self.relist(&moved, &keys);
 		}
 		if kept {

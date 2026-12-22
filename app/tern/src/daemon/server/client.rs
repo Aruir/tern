@@ -40,6 +40,8 @@ pub(super) struct Client {
 	pub(super) key:       KeyState,
 	/// What it sees of the panes.
 	pub(super) view:      View,
+	/// Its terminal colors, reported on attachment and appearance changes.
+	pub(super) theme:     Option<Box<stencil_term::Theme>>,
 	/// It follows what the panes ask of their user
 	/// ([`Request::Attention`]).
 	pub(super) attention: bool,
@@ -482,6 +484,7 @@ impl Client {
 			offers:             Offers::default(),
 			key:                KeyState::default(),
 			view:               View::default(),
+			theme:              None,
 			attention:          false,
 			#[cfg(hosts)]
 			away:               false,

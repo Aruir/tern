@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Terminal apps using automatic themes could stay unreadable after switching between light and dark windows or closing the active window.
+
 ## 1.0.2
 
 ### Breaking Changes

@@ -2277,6 +2277,11 @@ impl Daemon {
 	/// place, its snapshot goes, its windows get its screen and its program
 	/// what was held for it.
 	fn finish_wake(&mut self, pane: u64) {
+		let theme = self
+			.panes
+			.get(&pane)
+			.and_then(|p| self.terminal_theme(pane, &p.window))
+			.copied();
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
@@ -2285,6 +2290,9 @@ impl Daemon {
 		};
 		let WakingPane { hibernated, staging, resume_file, .. } = *w;
 		drop(std::mem::replace(&mut p.term, staging));
+		if let Some(theme) = theme {
+			p.term.respond(|s| s.rebase_theme(theme));
+		}
 		let now = Instant::now();
 		p.open = true;
 		p.exited = None;
