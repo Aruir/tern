@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### Plugins
+
+- Plugin confirmations now show the message below the title when one is provided
+
 ## 1.0.2
 
 ### Breaking Changes
