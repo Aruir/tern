@@ -2039,6 +2039,145 @@ fn a_reconnect_resumes_mirrors_within_the_same_daemon_run() {
 	);
 }
 
+/// A client whose panes 1 to `count` are in sync at 20 columns by 8 rows,
+/// each showing `bottom` on its last row of the alternate screen, with
+/// their terminals.
+fn full_screen_panes(count: u64) -> (Client, Arc<Mutex<Vec<Request>>>, Vec<Terminal>) {
+	let (client, sent) = recording(wire::PULL_LEVEL, None);
+	let ids: Vec<u64> = (1..=count).collect();
+	client.prioritize(&ids, ids.len());
+	client
+		.shared
+		.apply(Reply::Panes { epoch: 7, panes: ids.clone() });
+	let terms = ids
+		.iter()
+		.map(|&pane| {
+			client.shared.apply(full_screen(pane));
+			client.shared.apply(synced(pane, 4, 0));
+			client
+				.take_terminal(pane, Config::default())
+				.expect("the pane's screen")
+		})
+		.collect();
+	drain(&sent);
+	let _ = client.updates();
+	(client, sent, terms)
+}
+
+/// The daemon's screen of `pane` as [`full_screen_panes`] shows it.
+fn full_screen(pane: u64) -> Reply {
+	let mut screen = Screen::with_config(20, 8, Config::default());
+	screen.feed(b"\x1b[?1049h\x1b[8;1Hbottom");
+	Reply::Snapshot {
+		pane,
+		cols: 20,
+		rows: 8,
+		exited: None,
+		keep_open: false,
+		screen: Bytes::from(screen.save()),
+		instance: 0,
+		restart_id: 0,
+	}
+}
+
+/// Whether `term` shows [`full_screen`]'s last row.
+fn shows_bottom(term: &Terminal) -> bool {
+	let row: String = term
+		.screen()
+		.shown()
+		.runs(7)
+		.into_iter()
+		.map(|run| run.text)
+		.collect();
+	row.starts_with("bottom")
+}
+
+/// The syncs among `requests`.
+fn syncs(requests: Vec<Request>) -> Vec<Request> {
+	requests
+		.into_iter()
+		.filter(|r| matches!(r, Request::Sync { .. }))
+		.collect()
+}
+
+/// A window without focus keeps its sizes to itself: one that shrank and
+/// grew back cut rows off its mirror that the program, told of no size,
+/// never paints again. The daemon's screen brings them back, as the
+/// mirror is its size again and, were that lost, on focus.
+#[test]
+fn a_mirror_resized_there_and_back_without_focus_takes_the_daemons_screen() {
+	let (client, sent, mut terms) = full_screen_panes(1);
+	client.focus(false);
+	terms[0].resize(20, 3);
+	assert_eq!(drain(&sent), none(), "the size waits for focus");
+	terms[0].resize(20, 8);
+	assert!(!shows_bottom(&terms[0]));
+	assert_eq!(drain(&sent), [sync(1, 7, None)], "a fresh screen, not the output missed");
+	client.focus(true);
+	assert_eq!(syncs(drain(&sent)), none(), "one is on its way");
+
+	client.shared.apply(full_screen(1));
+	client.shared.apply(synced(1, 4, 0));
+	assert!(
+		client
+			.updates()
+			.iter()
+			.any(|u| matches!(u, Update::Resync { pane: 1 }))
+	);
+	let term = client
+		.take_terminal(1, Config::default())
+		.expect("the daemon's screen");
+	assert!(shows_bottom(&term));
+	client.focus(false);
+	client.focus(true);
+	assert_eq!(syncs(drain(&sent)), none(), "the fresh mirror lost nothing");
+}
+
+/// A size the daemon did not have reaches the program, which repaints:
+/// its output is enough.
+#[test]
+fn a_mirror_focused_at_another_size_waits_for_the_programs_repaint() {
+	let (client, sent, mut terms) = full_screen_panes(1);
+	client.focus(false);
+	terms[0].resize(20, 3);
+	client.focus(true);
+	terms[0].resize(20, 8);
+	let resize = |rows| Request::Resize { pane: 1, cols: 20, rows, width: 0, height: 0 };
+	let sizes: Vec<_> = drain(&sent)
+		.into_iter()
+		.map(|r| match r {
+			Request::Resize { pane, cols, rows, .. } => {
+				Request::Resize { pane, cols, rows, width: 0, height: 0 }
+			},
+			other => other,
+		})
+		.collect();
+	assert_eq!(sizes, [Request::Focus, resize(3), resize(8)]);
+}
+
+/// Two syncs go at a time. Output that reaches a strayed mirror waiting
+/// its turn does not make it one to resume.
+#[test]
+fn a_strayed_mirror_waiting_its_turn_still_takes_a_fresh_screen() {
+	let (client, sent, mut terms) = full_screen_panes(3);
+	client.focus(false);
+	for rows in [3, 8] {
+		for term in &mut terms {
+			term.resize(20, rows);
+		}
+	}
+	assert_eq!(drain(&sent), [sync(1, 7, None), sync(2, 7, None)]);
+	client.shared.apply(Reply::Output {
+		pane:   3,
+		bytes:  Bytes::from_static(b"x"),
+		seq:    5,
+		credit: 0,
+	});
+	client.shared.apply(full_screen(1));
+	client.shared.apply(synced(1, 4, 0));
+	assert_eq!(drain(&sent), [sync(3, 7, None)]);
+}
+
 /// On a metered link a reconnect within the same daemon run still
 /// resumes the mirror, and the credit for its replay is returned on the
 /// new connection, so the daemon's in-flight count for the pane falls

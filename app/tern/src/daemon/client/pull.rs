@@ -182,10 +182,13 @@ impl Pull {
 		self.pump(out);
 	}
 
-	/// Pane `pane`'s output up to `seq` reached its mirror.
+	/// Pane `pane`'s output up to `seq` reached its mirror. One that waits
+	/// for a fresh screen ([`Self::refresh`]) has nothing to resume from
+	/// whatever still reaches it.
 	pub(super) fn output(&mut self, pane: u64, seq: u64) {
 		if self.on
 			&& let Some(mirror) = self.mirrors.get_mut(&pane)
+			&& (mirror.phase != Phase::Due || mirror.cursor.is_some())
 		{
 			let epoch = self.epoch.unwrap_or(0);
 			mirror.cursor = Some(
@@ -235,6 +238,26 @@ impl Pull {
 		if let Some(mirror) = self.mirrors.get_mut(&pane) {
 			mirror.cursor = None;
 		}
+	}
+
+	/// The mirrors of `panes` lost cells the daemon still has: each is synced
+	/// again from a fresh screen, not from the output it missed. A sleeping
+	/// pane's comes as it wakes, and one whose sync is in flight is left to
+	/// it.
+	pub(super) fn refresh(&mut self, panes: &[u64], out: &mut Vec<Request>) {
+		if !self.on {
+			return;
+		}
+		for pane in panes {
+			if let Some(mirror) = self.mirrors.get_mut(pane)
+				&& !mirror.asleep
+				&& mirror.phase != Phase::Asked
+			{
+				mirror.cursor = None;
+				mirror.phase = Phase::Due;
+			}
+		}
+		self.pump(out);
 	}
 
 	/// The window dropped sleeping pane `pane`'s mirror: it is synced afresh

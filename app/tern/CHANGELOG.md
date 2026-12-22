@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- The lower part of a full-screen program could stay blank after its window shrank and grew back in the background, as tiling window managers do
+
 ## 1.0.2
 
 ### Breaking Changes

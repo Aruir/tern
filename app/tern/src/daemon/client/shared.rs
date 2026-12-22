@@ -251,6 +251,12 @@ pub(super) struct PaneState {
 	pub(super) child_pid:       Option<u32>,
 	/// The last size it asked for: cols, rows, pixel width and height.
 	pub(super) size:            Option<(u16, u16, u16, u16)>,
+	/// The columns and rows the daemon has for it, as far as this window
+	/// knows: its last screen's, or the last this window told it.
+	pub(super) told:            Option<(u16, u16)>,
+	/// Its mirror took a size the daemon was not told, so cells the daemon
+	/// still has may be missing from it ([`PaneState::sized`]).
+	pub(super) strayed:         bool,
 	/// Whether this window reads its checkout and shows it itself, as it
 	/// last said ([`PaneLink::tell_checkout`]).
 	pub(super) checkout:        Option<bool>,
@@ -264,6 +270,27 @@ pub(super) struct PaneState {
 	/// Its recording as the daemon last said, and when that came
 	/// ([`Client::recording`]).
 	pub(super) record:          Option<(wire::RecordState, Instant)>,
+}
+
+impl PaneState {
+	/// Notes that the mirror is `cols`×`rows`, which the daemon hears now
+	/// when `sent`. True when the mirror strayed and is back at the size the
+	/// daemon has: the program hears of no change and repaints nothing, so
+	/// only a fresh screen brings back what the mirror lost.
+	const fn sized(&mut self, cols: u16, rows: u16, sent: bool) -> bool {
+		if let Some((told_cols, told_rows)) = self.told
+			&& told_cols == cols
+			&& told_rows == rows
+		{
+			return self.strayed;
+		}
+		if sent {
+			self.told = Some((cols, rows));
+		}
+		// Told a new size, the program repaints for it.
+		self.strayed = !sent;
+		false
+	}
 }
 
 /// Only the callback of the current inbox may return credit for this pane.
@@ -817,6 +844,8 @@ impl Shared {
 			let known = state.inbox.replace(inbox.clone()).is_some() || state.resync;
 			state.cold_inbox = None;
 			state.resync = false;
+			state.told = Some((cols, rows));
+			state.strayed = false;
 			// The screen carries what the engine sent before it.
 			state.prompt = None;
 			state.child_pid = None;
@@ -1550,18 +1579,29 @@ impl Shared {
 	}
 
 	/// Tells the daemon this window is focused and resends its sizes, which
-	/// then apply (on focus, and after a reconnect).
+	/// then apply (on focus, and after a reconnect). Mirrors that strayed
+	/// from the daemon's screen meanwhile are synced afresh.
 	pub(in crate::daemon) fn claim_sizes(&self) {
 		self.send(&Request::Focus);
+		let mut stale = Vec::new();
 		let sizes: Vec<_> = self
 			.panes
 			.lock()
 			.map
-			.iter()
-			.filter_map(|(&pane, state)| Some((pane, state.size?)))
+			.iter_mut()
+			.filter_map(|(&pane, state)| {
+				let size = state.size?;
+				if state.sized(size.0, size.1, true) {
+					stale.push(pane);
+				}
+				Some((pane, size))
+			})
 			.collect();
 		for (pane, (cols, rows, width, height)) in sizes {
 			self.send(&Request::Resize { pane, cols, rows, width, height });
+		}
+		if !stale.is_empty() {
+			self.schedule(|panes, out| panes.pull.refresh(&stale, out));
 		}
 	}
 
@@ -1622,18 +1662,22 @@ impl Link for PaneLink {
 	}
 
 	fn resize(&mut self, cols: u16, rows: u16, width: u16, height: u16) {
-		self
-			.shared
-			.panes
-			.lock()
-			.map
-			.entry(self.pane)
-			.or_default()
-			.size = Some((cols, rows, width, height));
-		if self.shared.focused() {
+		let focused = self.shared.focused();
+		let stale = {
+			let mut panes = self.shared.panes.lock();
+			let state = panes.map.entry(self.pane).or_default();
+			state.size = Some((cols, rows, width, height));
+			state.sized(cols, rows, focused)
+		};
+		if focused {
 			self
 				.shared
 				.send(&Request::Resize { pane: self.pane, cols, rows, width, height });
+		}
+		if stale {
+			self
+				.shared
+				.schedule(|panes, out| panes.pull.refresh(&[self.pane], out));
 		}
 	}
 

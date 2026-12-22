@@ -1577,6 +1577,8 @@ impl Client {
 			state.child_pid = None;
 			state.inbox = Some(inbox.clone());
 			state.cold_inbox = None;
+			state.told = Some((spawn.cols, spawn.rows));
+			state.strayed = false;
 			panes.pull.spawned(pane);
 			inbox
 		};
