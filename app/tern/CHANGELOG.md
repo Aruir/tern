@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+#### Plugins
+
+- **Plugin side columns**: window plugins can fill a resizable column at the window's left edge that stays put as you switch tabs (`sidebar.column`)
+
 ## 1.0.2
 
 ### Breaking Changes
