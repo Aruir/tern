@@ -13,6 +13,12 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+#### omp & agent chats
+
+- A long note on an answered `ask` question no longer runs past the card once the question folds
+
 ## 1.0.2
 
 ### Breaking Changes

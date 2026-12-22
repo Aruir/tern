@@ -2359,6 +2359,7 @@
 	   the card's full width, so its hover fill is a whole row (a click-action node in a column
 	   otherwise keeps its own width: controls.css) */
 	.sf-col[data-role='omp.ask.fold'] {
+		--fold-x: 22px;
 		align-self: stretch;
 		gap: 4px;
 		margin: 0 -8px;
@@ -2367,7 +2368,7 @@
 		cursor: pointer;
 		transition: background-color 0.15s var(--ease);
 		> :not(.sf-row[data-role='omp.ask.fold.head']) {
-			margin-left: 22px;
+			margin-left: var(--fold-x);
 		}
 	}
 	.sf-col[data-role='omp.ask.fold']:hover {
@@ -2409,9 +2410,11 @@
 		background: var(--fill-2);
 		font: 13px/20px var(--sans);
 	}
-	/* the answers as a joined track: words on one --l1 track, the chosen one on a flat --l2 plate */
+	/* the answers as a joined track: words on one --l1 track, the chosen one on a flat --l2 plate;
+	   as wide as its words, up to the card's edge, where a long note is cut */
 	.sf-row[data-role='omp.ask.pills'] {
 		align-self: flex-start;
+		max-width: calc(100% - var(--fold-x));
 		gap: 0;
 		padding: 2px;
 		border-radius: var(--ctl-r);

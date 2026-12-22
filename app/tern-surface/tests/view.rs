@@ -5377,6 +5377,49 @@ fn composer_focus_reverses_height_motion_and_releases_the_draft_cap() {
 }
 
 #[test]
+fn a_folded_questions_note_is_cut_inside_its_card() {
+	let fold = |note: &str| {
+		json!({"id": "card", "k": "col", "p": {"role": "omp.ask.card"}, "c": [
+			{"id": "fold", "k": "col", "p": {"role": "omp.ask.fold", "gap": "xs", "actions": {"click": "open:0"}}, "c": [
+				{"id": "head", "k": "row", "p": {"role": "omp.ask.fold.head", "gap": "sm"}, "c": [
+					{"id": "question", "k": "text", "p": {"role": "omp.ask.fold.question", "text": "Pick one"}},
+				]},
+				{"id": "pills", "k": "row", "p": {"role": "omp.ask.pills", "gap": "xs", "align": "center", "wrap": true}, "c": [
+					{"id": "a", "k": "button", "p": {"role": "omp.ask.pill", "text": "Option A", "size": "sm", "on": true}},
+					{"id": "b", "k": "button", "p": {"role": "omp.ask.pill", "text": "Option B", "size": "sm"}},
+					{"id": "note", "k": "text", "p": {"role": "omp.ask.fold.note", "truncate": "end", "lines": 1, "text": note}},
+				]},
+			]},
+		]})
+	};
+	let long = "a note longer than the card is wide ".repeat(8);
+	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
+		let draw = |note: &str| {
+			let mut pane = Pane::new();
+			pane.app.ui.set_viewport(420.0, 600.0, 1.0);
+			pane.chat = chat;
+			pane.main(&[fold(note)]);
+			let [card, pills, note] = ["card", "pills", "note"].map(|id| pane.el(id).expect("drawn"));
+			let ui = &mut pane.app.ui;
+			let [card, pills, line] = [card, pills, note].map(|el| ui.rect(el).raw());
+			(card, pills, line, ui.text_content(note))
+		};
+		let (card, pills, line, text) = draw(&long);
+		let edge = card.x + card.w;
+		assert!(
+			pills.x + pills.w <= edge && line.x + line.w <= edge,
+			"{chat:?}: the row {pills:?} and note {line:?} run past the card {card:?}"
+		);
+		assert!(text.ends_with('…') && text.len() < long.len(), "{chat:?}: not cut: {text:?}");
+
+		let (_, short, one, text) = draw("why not");
+		assert_eq!(text, "why not", "{chat:?}: a note that fits stays whole");
+		assert!(short.w < pills.w, "{chat:?}: the row still hugs a short note");
+		assert!((line.h - one.h).abs() <= 0.5, "{chat:?}: a cut note keeps one line");
+	}
+}
+
+#[test]
 fn an_ask_note_grows_with_its_lines_then_scrolls() {
 	let mut pane = Pane::new();
 	pane.app.ui.set_viewport(420.0, 600.0, 1.0);
