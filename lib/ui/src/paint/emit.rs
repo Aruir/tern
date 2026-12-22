@@ -4812,6 +4812,105 @@ mod tests {
 	}
 
 	#[test]
+	fn a_retained_background_stays_loaded_when_its_pane_repaints() {
+		use std::{cell::Cell, rc::Rc};
+
+		use crate::{ImageLimits, UrlLoader, UrlResource};
+
+		const URL: &str = "/wallpaper.jpg";
+		#[derive(Default)]
+		struct Loader {
+			ready: Cell<bool>,
+			loads: Cell<u32>,
+		}
+		impl UrlLoader for Loader {
+			fn load(
+				&self,
+				_url: &str,
+				_limits: ImageLimits,
+				_fonts: &stencil_media::SvgFonts,
+			) -> UrlResource {
+				if !self.ready.replace(false) {
+					self.loads.update(|n| n + 1);
+					return UrlResource::Pending;
+				}
+				UrlResource::Bitmap(gfx::ImageData {
+					width:  1,
+					height: 1,
+					format: gfx::ImageFormat::Rgba8Premul,
+					bytes:  vec![0, 0, 255, 255],
+				})
+			}
+
+			fn poll(&self, loaded: &mut dyn FnMut(&str)) {
+				if self.ready.get() {
+					loaded(URL);
+				}
+			}
+		}
+
+		let Ok(gpu) = gfx::Gpu::new() else {
+			return;
+		};
+		let mut renderer = gfx::Renderer::new(&gpu);
+		let mut doc = Document::new();
+		let loader = Rc::new(Loader::default());
+		doc.set_url_loader(loader.clone());
+		let errors = doc.add_sheet(
+			"t.css",
+			"body{margin:0;background:#fff}.wallpaper{position:fixed;inset:0;
+				background-image:url('/wallpaper.jpg')}.pane{position:relative;
+				width:16px;height:16px;background:#000}",
+		);
+		assert!(errors.is_empty(), "{errors:?}");
+		let body = doc.body();
+		let wallpaper = div(&mut doc, body, "wallpaper");
+		let pane = div(&mut doc, body, "pane");
+		doc.set_retention(body, Retention::FRAGMENT);
+		doc.set_retention(pane, Retention::FRAGMENT);
+		doc.set_viewport(32.0, 32.0, 1.0);
+		let blue = Rgba8([0, 0, 255, 255]);
+		build(&mut doc, 0.0, &gpu, &mut renderer);
+		loader.ready.set(true);
+		build(&mut doc, 16.0, &gpu, &mut renderer);
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(24, 24), blue);
+
+		for frame in 2..604 {
+			doc.mark_repaint(pane);
+			build(&mut doc, f64::from(frame) * 16.0, &gpu, &mut renderer);
+		}
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(24, 24), blue);
+		doc.mark_repaint(wallpaper);
+		build(&mut doc, 604.0 * 16.0, &gpu, &mut renderer);
+		assert_eq!(
+			render(&mut doc, &gpu, &mut renderer).pixel(24, 24),
+			blue,
+			"rerecording the wallpaper started {} loads",
+			loader.loads.get()
+		);
+		assert_eq!(loader.loads.get(), 1);
+
+		doc.style(wallpaper).text(P::BackgroundImage, "none");
+		build(&mut doc, 605.0 * 16.0, &gpu, &mut renderer);
+		for frame in 606..1207 {
+			doc.mark_repaint(pane);
+			build(&mut doc, f64::from(frame) * 16.0, &gpu, &mut renderer);
+		}
+		doc.style(wallpaper)
+			.text(P::BackgroundImage, "url('/wallpaper.jpg')");
+		build(&mut doc, 1207.0 * 16.0, &gpu, &mut renderer);
+		assert_eq!(
+			render(&mut doc, &gpu, &mut renderer).pixel(24, 24),
+			Rgba8([255, 255, 255, 255]),
+			"an unused wallpaper should load again after eviction"
+		);
+		assert_eq!(loader.loads.get(), 2);
+		loader.ready.set(true);
+		build(&mut doc, 1208.0 * 16.0, &gpu, &mut renderer);
+		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(24, 24), blue);
+	}
+
+	#[test]
 	fn raster_mask_updates_after_load_and_source_change_in_a_fragment() {
 		use std::{cell::Cell, rc::Rc};
 
@@ -4876,7 +4975,7 @@ mod tests {
 		build(&mut doc, 16.0, &gpu, &mut renderer);
 		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(12, 12), black);
 		loader.state.set(2);
-		doc.paint.caches.urls.evict(100_000, |_| true);
+		doc.paint.caches.urls.evict(100_000, |_| false);
 		doc.url_loaded(URL);
 		build(&mut doc, 32.0, &gpu, &mut renderer);
 		assert_eq!(render(&mut doc, &gpu, &mut renderer).pixel(12, 12), white);

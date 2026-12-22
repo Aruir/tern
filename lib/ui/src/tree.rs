@@ -1093,6 +1093,7 @@ pub enum FragmentUse {
 	Mask,
 	Filter,
 	Backdrop,
+	Background,
 }
 
 /// References reached by one evaluation, including missing targets. Query
@@ -1494,6 +1495,11 @@ impl Document {
 				ids.replace(node, scope, SmallVec::new());
 				urls.replace(node, scope, SmallVec::new());
 			}
+		}
+		if old.get(P::BackgroundImage) != new.get(P::BackgroundImage)
+			|| old.get(P::BackgroundClip) != new.get(P::BackgroundClip)
+		{
+			urls.replace(node, FragmentUse::Background, SmallVec::new());
 		}
 		// A root SVG's local clip and mask are part of its content
 		// recording, not its native box's compositor.

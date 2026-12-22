@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Fixed
+
+- Static wallpapers set by plugins no longer flash when panes repaint.
+
 ## 1.0.2
 
 ### Breaking Changes
