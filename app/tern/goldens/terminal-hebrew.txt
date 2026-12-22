@@ -1,0 +1,7 @@
+# Hebrew output, including a vowel mark, ANSI styles and mixed direction.
+ready
+run "printf 'שלום עולם\\nLabel: שָׁלו\\033[32mם\\033[0m 123 end\\n'"
+shot terminal-hebrew
+size 390 844 2
+phone
+shot terminal-hebrew-compact

@@ -722,11 +722,11 @@ fn wrapped_span(screen: &Screen, row: u16) -> (u16, u16) {
 /// The visible cell under viewport point (`x`, `y`) of `grid`.
 fn cell_at(ui: &mut Document, grid: &Grid, screen: &Screen, x: f32, y: f32) -> Option<(u16, u16)> {
 	let (rows, cols) = (screen.rows(), screen.cols());
-	let first = grid.cell_rect(ui, 0, 0, 1)?;
+	let first = grid.cell_rect(ui, 0, 0, cols)?;
 	if first.w <= 0.0 || first.h <= 0.0 || rows == 0 {
 		return None;
 	}
-	let col = ((x - first.x) / first.w).floor();
+	let col = ((x - first.x) / (first.w / f32::from(cols))).floor();
 	if col < 0.0 || col >= f32::from(cols) {
 		return None;
 	}
@@ -754,7 +754,7 @@ fn cell_at(ui: &mut Document, grid: &Grid, screen: &Screen, x: f32, y: f32) -> O
 		}
 		(on(ui, lo)? == (true, true)).then_some(lo)?
 	};
-	Some((row, col as u16))
+	Some((row, grid.logical_column(ui, row, col as u16)))
 }
 
 impl Row {

@@ -61,10 +61,15 @@ impl Grid {
 		#[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped at 0")]
 		let px = ((dx.max(0.0) * scale) as u32, (dy.max(0.0) * scale) as u32);
 		let col = clamp(dx, m.w, screen.cols());
+		let logical = |range| {
+			self
+				.drawn_row(ui, range)
+				.map_or(col, |row| row.logical_col(col))
+		};
 		if !self.view.layout.segmented() && !self.view.pixels {
 			let vis = i64::from(clamp(dy, m.h, screen.rows()));
 			let range = vis - i64::try_from(screen.display_offset()).unwrap_or(0);
-			return Some(((range, col), px));
+			return Some(((range, logical(range)), px));
 		}
 		// Through the layout: a point on a block selects up to its anchor
 		// row's start or end, one in the gap above a row (a prompt bar) from
@@ -75,7 +80,7 @@ impl Grid {
 			_ if into < 0.0 => 0,
 			Some(b) if into < b.h * 0.5 => 0,
 			Some(_) => screen.cols().saturating_sub(1),
-			None => col,
+			None => logical(row),
 		};
 		Some(((row, col), px))
 	}

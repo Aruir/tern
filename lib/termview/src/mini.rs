@@ -44,7 +44,7 @@ use stencil_ui::{
 
 use crate::{
 	Metrics,
-	paint::{Frame, Row, Source},
+	paint::{Frame, Row, RowOrder, Source},
 	pointer::shown_scale,
 };
 
@@ -418,8 +418,9 @@ impl Inner {
 					frame.rows.resize_with(count, Row::default);
 					for (i, row) in frame.rows.iter_mut().enumerate() {
 						let at = u16::try_from(first + i).expect("visible row");
-						changed |= row.set_from(
-							Source { stamp: screen.row_stamp(at), abs: screen.abs_row(at) },
+						changed |= row.set_screen(
+							Some(Source { stamp: screen.row_stamp(at), abs: screen.abs_row(at) }),
+							RowOrder::Addressed,
 							|| screen.runs(at),
 						);
 					}

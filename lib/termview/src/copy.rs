@@ -193,14 +193,8 @@ impl Grid {
 			.painted::<Cells>(self.drawn.rows_el)
 			.iter()
 			.flat_map(|cells| cells.frame.rows.iter().enumerate())
-			.filter_map(|(r, row)| {
-				let runs = row.runs.as_deref()?;
-				let from = runs.iter().filter(|x| x.selected).map(|x| x.col).min()?;
-				let to = runs
-					.iter()
-					.filter(|x| x.selected)
-					.map(|x| x.col + x.cols)
-					.max()?;
+			.flat_map(|(r, row)| {
+				let runs = row.displayed().unwrap_or_default();
 				// Where the row's text ends (trailing blanks aside), so the
 				// chip lands after it, not on it.
 				let text_end = runs
@@ -212,7 +206,13 @@ impl Grid {
 					})
 					.max()
 					.unwrap_or(0);
-				Some((r, from, to, text_end))
+				runs
+					.chunk_by(|a, b| a.selected == b.selected && a.col + a.cols == b.col)
+					.filter_map(move |group| {
+						let first = group.first().filter(|run| run.selected)?;
+						let last = group.last()?;
+						Some((r, first.col, last.col + last.cols, text_end))
+					})
 			})
 			.collect();
 		let rects: Vec<gfx::Rect> = spans

@@ -13,6 +13,10 @@ versions (`src/changelog.rs`).
 
 ## Unreleased
 
+### Added
+
+- Hebrew output in terminal panes reads right to left on the primary screen.
+
 ## 1.0.2
 
 ### Breaking Changes

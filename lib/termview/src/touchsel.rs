@@ -285,8 +285,14 @@ pub fn place(grid: &mut Grid, ui: &mut Document, screen: &Screen) {
 			);
 		}
 	};
-	let start = show0.then(|| Vec2::new(f32::from(c0) * m.w, top0 + m.h - tall));
-	let end = show1.then(|| Vec2::new(f32::from(c1 + 1) * m.w, top1));
+	let edge = |r, col, end| {
+		let (visual, rtl) = grid
+			.drawn_row(ui, r - grid.drawn.offset)
+			.map_or((col, false), |row| row.visual_col(col));
+		f32::from(visual + u16::from(end ^ rtl)) * m.w
+	};
+	let start = show0.then(|| Vec2::new(edge(r0, c0, false), top0 + m.h - tall));
+	let end = show1.then(|| Vec2::new(edge(r1, c1, true), top1));
 	let ([a, b], anchor) = (ts.handles, ts.anchor);
 	handle(ui, a, start);
 	handle(ui, b, end);
@@ -328,6 +334,9 @@ pub fn press(
 		return Some(Pressed::Done);
 	};
 	let (row, col) = if start { (r0, c0) } else { (r1, c1) };
+	let visual = grid
+		.drawn_row(ui, row - grid.drawn.offset)
+		.map_or(col, |row| row.visual_col(col).0);
 	let (row, top) = if grid.view.layout.has_hidden() {
 		let offset = i64::try_from(term.screen().display_offset()).unwrap_or(0);
 		let rg = row - offset;
@@ -337,7 +346,7 @@ pub fn press(
 		(i64::from(vis), grid.row_top(ui, vis))
 	};
 	let origin = ui.rect(grid.drawn.rows_el).raw();
-	let cx = origin.x + (f32::from(col) + 0.5) * m.w;
+	let cx = origin.x + (f32::from(visual) + 0.5) * m.w;
 	let cy = origin.y + top + m.h / 2.0;
 	let lens = grid.mirror(ui, loupe_el);
 	if let Some(ts) = grid.fingers.tsel.as_mut() {
@@ -370,7 +379,15 @@ fn loupe(ui: &mut Document, grid: &Grid, finger: Vec2, at: (i64, u16)) {
 	let x = (finger.x - layer.x - w / 2.0).clamp(4.0, (layer.w - w - 4.0).max(4.0));
 	let y = (finger.y - layer.y - LOUPE_LIFT - h).max(0.0);
 	ui.set_style(ts.loupe, InlineStyle::new().with(P::Left, x).with(P::Top, y));
-	let px = (f32::from(at.1) + 0.5) * m.w;
+	let range = if grid.view.layout.has_hidden() {
+		at.0
+	} else {
+		at.0 - grid.drawn.offset
+	};
+	let col = grid
+		.drawn_row(ui, range)
+		.map_or(at.1, |row| row.visual_col(at.1).0);
+	let px = (f32::from(col) + 0.5) * m.w;
 	let top = if grid.view.layout.has_hidden() {
 		grid.range_top(ui, at.0)
 	} else {

@@ -23,7 +23,7 @@
 //! With `--tv-sel-a`/`--tv-sel-b` the selection takes the wash's color at
 //! its height in the window ([`selection_tint`]).
 
-use std::cell::OnceCell;
+use std::{cell::OnceCell, ops::Range};
 
 use stencil_kit::caret::CaretShape;
 use stencil_math::Vec2;
@@ -40,7 +40,7 @@ use stencil_ui::{
 };
 
 use crate::{
-	Metrics, THIN, blocks, boxdraw, branch,
+	Metrics, THIN, bidi, blocks, boxdraw, branch,
 	contrast::selection_tint,
 	images::Picture,
 	look::{Back, Inks, Look, Tone, cell_starts, char_cols, look},
@@ -245,6 +245,8 @@ struct Scratch {
 	starts: Vec<usize>,
 	/// The glyphs of a cell under a covering extra cursor.
 	under:  Vec<gfx::GlyphInstance>,
+	/// Visual spans of the current search hit on this row.
+	hits:   Vec<Range<u16>>,
 }
 
 /// A run shaped at the current metrics, with what drawing it takes that
@@ -425,13 +427,25 @@ fn strokes(run: &Run, line: &text::Line, starts: &[usize], pitch: f32) -> Vec<St
 		.collect()
 }
 
+/// Which rows may resolve logical output into visual order.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum RowOrder {
+	/// Honor the program's columns as drawn.
+	#[default]
+	Addressed,
+	/// Reorder bidirectional text on a primary-screen row.
+	Bidi,
+}
+
 /// One visible row.
 #[derive(Default)]
 pub struct Row {
-	/// The runs it shows (`None`: never drawn).
+	/// The runs in PTY order (`None`: never drawn).
 	pub runs: Option<Vec<Run>>,
-	/// Where [`Row::set_from`] read the runs (`None`: set otherwise).
-	source:   Option<Source>,
+	/// Where [`Row::set_screen`] read the runs (`None`: set otherwise).
+	source:   Option<(Source, RowOrder)>,
+	order:    RowOrder,
+	visual:   Option<bidi::VisualRow>,
 	/// The runs shaped at the current metrics (one per run).
 	shaped:   Option<Vec<Shaped>>,
 	/// A shaped prompt bar's block backgrounds, drawn under its runs in
@@ -460,19 +474,67 @@ impl Row {
 		}
 		self.plates = Plates::default();
 		self.runs = Some(Vec::new());
+		self.visual = None;
 		self.shaped = None;
 		true
 	}
 
-	/// [`Row::set`] with the runs `read` returns, called only when `source`
-	/// is not where the runs shown were read: false when they are unchanged.
-	pub fn set_from(&mut self, source: Source, read: impl FnOnce() -> Vec<Run>) -> bool {
-		if self.source == Some(source) {
+	/// Shows a screen row, reading it only when its source or direction changes.
+	pub(super) fn set_screen(
+		&mut self,
+		source: Option<Source>,
+		order: RowOrder,
+		read: impl FnOnce() -> Vec<Run>,
+	) -> bool {
+		let source = source.map(|source| (source, order));
+		if source.is_some() && self.source == source {
 			return false;
 		}
-		let changed = self.set(read());
-		self.source = Some(source);
-		changed
+		let moved = !self.plates.strips.is_empty();
+		self.plates = Plates::default();
+		let changed = self.set_runs(read(), order);
+		self.source = source;
+		changed | moved
+	}
+
+	/// Runs in the order the grid paints them.
+	pub(super) fn displayed(&self) -> Option<&[Run]> {
+		self
+			.visual
+			.as_ref()
+			.map(|row| row.runs.as_slice())
+			.or(self.runs.as_deref())
+	}
+
+	/// Maps the column under the pointer back to the program's grid.
+	pub(super) fn logical_col(&self, col: u16) -> u16 {
+		self.visual.as_ref().map_or(col, |row| row.logical_col(col))
+	}
+
+	/// The painted column and its reading direction at a program column.
+	pub(super) fn visual_col(&self, col: u16) -> (u16, bool) {
+		self
+			.visual
+			.as_ref()
+			.map_or((col, false), |row| row.visual_col(col))
+	}
+
+	/// The on-screen pieces of a logical range in this row.
+	fn spans(&self, cols: Range<u16>) -> impl Iterator<Item = Range<u16>> {
+		bidi::spans(self.visual.as_ref(), cols)
+	}
+
+	/// The horizontal extent of a logical range, for single-box overlays.
+	pub(super) fn extent(&self, cols: Range<u16>) -> Range<u16> {
+		if cols.end - cols.start == 1 {
+			let col = self.visual_col(cols.start).0;
+			return col..col + 1;
+		}
+		let mut spans = self.spans(cols.clone());
+		spans.next().map_or(cols, |first| {
+			let end = spans.last().map_or(first.end, |last| last.end);
+			first.start..end
+		})
 	}
 
 	/// A shaped prompt bar: `runs` (its text, in pens with their blocks'
@@ -480,14 +542,14 @@ impl Row {
 	pub fn set_shaped(&mut self, runs: Vec<Run>, plates: Plates) -> bool {
 		let moved = self.plates != plates;
 		self.plates = plates;
-		self.set_runs(runs) | moved
+		self.set_runs(runs, RowOrder::Addressed) | moved
 	}
 
 	/// Shows `runs`, dropping the shaping; false when they are unchanged.
 	pub fn set(&mut self, runs: Vec<Run>) -> bool {
 		let moved = !self.plates.strips.is_empty();
 		self.plates = Plates::default();
-		self.set_runs(runs) | moved
+		self.set_runs(runs, RowOrder::Addressed) | moved
 	}
 
 	/// The shaped prompt bar's plates it draws (none on other rows).
@@ -497,16 +559,29 @@ impl Row {
 	}
 
 	/// [`Row::set`] keeping the plates.
-	fn set_runs(&mut self, mut runs: Vec<Run>) -> bool {
+	fn set_runs(&mut self, mut runs: Vec<Run>, order: RowOrder) -> bool {
 		self.source = None;
+		let mut has_image = false;
 		for run in &mut runs {
 			if run.text.contains(PLACEHOLDER_CHAR) {
+				has_image = true;
 				blank_placeholders(run);
 			}
 		}
-		if self.runs.as_ref() == Some(&runs) {
+		let order = if has_image {
+			RowOrder::Addressed
+		} else {
+			order
+		};
+		if self.order == order && self.runs.as_ref() == Some(&runs) {
 			return false;
 		}
+		self.order = order;
+		self.visual = if order == RowOrder::Bidi {
+			bidi::VisualRow::new(&runs)
+		} else {
+			None
+		};
 		self.runs = Some(runs);
 		self.shaped = None;
 		true
@@ -543,6 +618,7 @@ impl Frame {
 		let n = self.rows.len();
 		let found = self.rows.iter().enumerate().find_map(|(at, row)| {
 			row.source
+				.map(|(source, _)| source)
 				.filter(|s| s.abs >= top_abs && s.abs - top_abs < n as u64)
 				.and_then(|s| {
 					let within = s.abs - top_abs;
@@ -644,7 +720,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 	}
 	let scale = cx.scale;
 	let snap = |v: f32| (v * scale).round() / scale;
-	// Cells hold text in logical order: no bidi reordering on the grid.
+	// Bidi rows already supply cells in visual order.
 	let para = ParagraphStyle {
 		white_space: WhiteSpace::Pre,
 		direction: text::Direction::LtrOverride,
@@ -658,7 +734,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		blink_off,
 		inks,
 		faces,
-		scratch: Scratch { looks, starts, under },
+		scratch: Scratch { looks, starts, under, hits },
 		hit,
 		links,
 		pictures,
@@ -673,7 +749,12 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 	let grid_bg = inks.tone(crate::look::Tone::Bg).to_rgba8().rgb();
 	let window_h = cx.doc.viewport.h.max(1.0);
 	for (r, row) in rows.iter_mut().enumerate() {
-		let Some(runs) = &row.runs else {
+		let Row { runs, visual, shaped, plates, .. } = row;
+		let Some(runs) = visual
+			.as_ref()
+			.map(|v| v.runs.as_slice())
+			.or(runs.as_deref())
+		else {
 			continue;
 		};
 		#[expect(clippy::cast_precision_loss, reason = "row index of a visible grid")]
@@ -693,7 +774,6 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		}
 		looks.clear();
 		looks.extend(runs.iter().map(|run| look(run, palette, *bold_bright)));
-		let plates = &row.plates;
 		let var = |name: &str, or: f32| {
 			style
 				.var(name)
@@ -752,12 +832,21 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			};
 			cx.scene.fill(rect, radii, &gfx::Paint::Solid(fill));
 		}
+		hits.clear();
 		if let Some((_, col, cols)) = hit.filter(|h| usize::from(h.0) == r) {
-			let rect = gfx::Rect::new(ox + f32::from(col) * m.w, top, f32::from(cols) * m.w, m.h);
-			cx.scene
-				.fill(rect, gfx::Radii::all(MARK_RADIUS), &gfx::Paint::Solid(inks.hit));
+			hits.extend(bidi::spans(visual.as_ref(), col..col + cols));
+			for span in &*hits {
+				let rect = gfx::Rect::new(
+					ox + f32::from(span.start) * m.w,
+					top,
+					f32::from(span.end - span.start) * m.w,
+					m.h,
+				);
+				cx.scene
+					.fill(rect, gfx::Radii::all(MARK_RADIUS), &gfx::Paint::Solid(inks.hit));
+			}
 		}
-		let shapes = row.shaped.get_or_insert_with(|| {
+		let shapes = shaped.get_or_insert_with(|| {
 			runs
 				.iter()
 				.zip(&*looks)
@@ -815,9 +904,10 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			// The find's current match is a solid yellow plate: its text
 			// reads in dark ink in both themes, as Apple's find indicator.
 			// (Marks split runs at a match's edges, so a run is in or out.)
-			if hit.is_some_and(|(hr, c, n)| {
-				usize::from(hr) == r && run.col >= c && run.col + run.cols <= c + n
-			}) {
+			if hits
+				.iter()
+				.any(|span| run.col >= span.start && run.col + run.cols <= span.end)
+			{
 				fg = Rgba::from(HIT_INK);
 			}
 			let hidden =
@@ -934,10 +1024,15 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		}
 		// The host's link underlines on this row (a ⌘-hovered path), in
 		// `--tv-link`, skipping descenders as the DOM's `skip-ink: auto`.
-		for &(_, col, cols) in links.iter().filter(|l| usize::from(l.0) == r) {
+		for span in links
+			.iter()
+			.filter(|l| usize::from(l.0) == r)
+			.flat_map(|&(_, col, cols)| bidi::spans(visual.as_ref(), col..col + cols))
+		{
+			let (col, end) = (span.start, span.end);
 			let metrics = cx.fonts.metrics(&faces.style(base(), Attrs::EMPTY));
 			let t = snap(metrics.underline_thickness.max(1.0 / scale)).max(1.0 / scale);
-			let (x0, x1) = (ox + f32::from(col) * m.w, ox + f32::from(col + cols) * m.w);
+			let (x0, x1) = (ox + f32::from(col) * m.w, ox + f32::from(end) * m.w);
 			let Some(baseline) = shapes
 				.iter()
 				.find_map(|s| s.para.lines.first())
@@ -948,7 +1043,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 			let y = snap(baseline + metrics.underline_offset);
 			gaps.clear();
 			for (run, shaped) in runs.iter().zip(shapes.iter()) {
-				if run.col + run.cols <= col || run.col >= col + cols {
+				if run.col + run.cols <= col || run.col >= end {
 					continue;
 				}
 				let left = ox + f32::from(run.col) * m.w;
@@ -959,6 +1054,7 @@ fn paint(frame: &mut Frame, cx: &mut PaintCx<'_>, window_y: f32) {
 		// The extra cursors on this row, over its cells; a covering one shows
 		// the character under it in its ink, as the cursor does.
 		for &(_, col, shape) in extra_cursors.iter().filter(|c| usize::from(c.0) == r) {
+			let col = visual.as_ref().map_or(col, |v| v.visual_col(col).0);
 			let under_cursor = runs
 				.iter()
 				.zip(&*looks)
@@ -1538,7 +1634,9 @@ mod tests {
 		frame.rows.resize_with(4, Row::default);
 		// Absolute lines 10..14: row r shows abs r + 10, stamp abs + 10.
 		for (r, row) in (10..).zip(&mut frame.rows) {
-			row.set_from(Source { stamp: r + 10, abs: r }, || runs(&r.to_string()));
+			row.set_screen(Some(Source { stamp: r + 10, abs: r }), RowOrder::Addressed, || {
+				runs(&r.to_string())
+			});
 		}
 		// Mismatched stamps at the top move nothing.
 		assert!(!frame.align(11, |_| 999));
@@ -1553,10 +1651,11 @@ mod tests {
 		// The rows shifted up keep their cached runs; only the bottom is read.
 		for (r, row) in (11..).zip(&mut frame.rows) {
 			let kept = r < 14;
-			let read = row.set_from(Source { stamp: r + 10, abs: r }, || {
-				assert!(!kept, "abs line {r} is read again");
-				runs(&r.to_string())
-			});
+			let read =
+				row.set_screen(Some(Source { stamp: r + 10, abs: r }), RowOrder::Addressed, || {
+					assert!(!kept, "abs line {r} is read again");
+					runs(&r.to_string())
+				});
 			assert_eq!(read, !kept);
 		}
 		// Back where it was: the rows move down again.

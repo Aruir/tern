@@ -723,9 +723,9 @@ toml = "1.1.8"
 toml_datetime = "1.1.2"
 toml_parser = "1.1.5"
 winnow = "1.0.4"
-# stencil-text and stencil-svg: UAX #9 bidirectional levels for right-to-left
-# and mixed paragraphs.
+# UAX #9 bidirectional levels for right-to-left and mixed text.
 unicode-bidi = "0.3.18"
+unicode-bidi-mirroring = "0.4.0"
 unicode-linebreak = "0.1.5"
 # stencil-svg and stencil-text: UAX #50 Vertical_Orientation, which clusters
 # stay upright in vertical text.

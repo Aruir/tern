@@ -408,8 +408,14 @@ impl Screen {
 	/// honoring the scroll offset like [`Screen::runs`].
 	#[must_use]
 	pub fn prompt_mark(&self, row: u16) -> Prompt {
+		self.prompt_mark_at_range(self.range_row(usize::from(row)))
+	}
+
+	/// The shell-integration mark (`OSC 133`) on a range row.
+	#[must_use]
+	pub fn prompt_mark_at_range(&self, row: i64) -> Prompt {
 		self
-			.visible_line(usize::from(row))
+			.line_at_range(row)
 			.map_or(Prompt::None, |line| line.prompt)
 	}
 

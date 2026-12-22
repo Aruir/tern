@@ -19,6 +19,8 @@ stencil-term.workspace = true
 stencil-ui.workspace = true
 tiny-skia.workspace = true
 tracing.workspace = true
+unicode-bidi.workspace = true
+unicode-bidi-mirroring.workspace = true
 xutf.workspace = true
 
 [build-dependencies]

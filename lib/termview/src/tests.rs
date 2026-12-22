@@ -908,6 +908,57 @@ fn keys_reach_the_program_only_when_the_menu_bar_leaves_them() {
 }
 
 #[test]
+fn hebrew_output_hit_tests_in_reading_order_without_changing_program_coordinates() {
+	<stencil_effects::Effects as stencil_ui::Plugin>::register();
+	<stencil_kit::Kit as stencil_ui::Plugin>::register();
+	let mut doc = Document::new();
+	doc.add_compiled(&SHEET);
+	doc.set_viewport(800.0, 600.0, 1.0);
+	let body = doc.body();
+	let mut grid = Grid::mount(&mut doc, body);
+	doc.set_style(grid.root(), "width:800px;height:600px");
+	let inbox = stencil_term::Inbox::new();
+	let mut screen = stencil_term::Screen::new(80, 24);
+	screen.feed("אבג".as_bytes());
+	let mut term = Terminal::remote(screen, Silent, &inbox);
+	doc.update(0.0);
+	grid.adopt_cell(&mut doc, Cell(Metrics { font: 13, w: 8.0, h: 17.0, advance: 8.0 }));
+	grid.draw(&mut doc, &mut term);
+	doc.update(0.0);
+	let visual_start = grid.cell_rect(&doc, 0, 0, 80).unwrap();
+	let left = Vec2::new(visual_start.x + 4.0, visual_start.y + 8.0);
+	let right = left + Vec2::new(16.0, 0.0);
+	let hit = |grid: &Grid, doc: &Document, term: &Terminal, pos: Vec2| {
+		grid.cell_at(doc, term, pos.x, pos.y).unwrap().0
+	};
+	assert_eq!(hit(&grid, &doc, &term, left), (0, 2));
+	assert_eq!(hit(&grid, &doc, &term, right), (0, 0));
+	term.screen_mut().select((0, 0), (0, 2));
+	assert_eq!(term.screen().selection_text().as_deref(), Some("אבג"));
+
+	// Mouse reporting still addresses its unchanged grid; toggling modes
+	// need not change the row's content stamp.
+	term.screen_mut().feed(b"\x1b[?1000h");
+	grid.draw(&mut doc, &mut term);
+	assert_eq!(hit(&grid, &doc, &term, left), (0, 0));
+	term.screen_mut().feed(b"\x1b[?1000l");
+	grid.draw(&mut doc, &mut term);
+	assert_eq!(hit(&grid, &doc, &term, left), (0, 2));
+	term.screen_mut().feed("\x1b[?1049hאבג".as_bytes());
+	grid.draw(&mut doc, &mut term);
+	assert_eq!(hit(&grid, &doc, &term, left), (0, 0));
+
+	// A wrapped integrated prompt keeps the columns its line editor
+	// addresses even after the cursor has moved into command output.
+	let prompt =
+		format!("\x1b[?1049l\x1b[H\x1b]133;A\x07{}אבג\r\n\x1b]133;C\x07אבג", "a".repeat(80));
+	term.screen_mut().feed(prompt.as_bytes());
+	grid.draw(&mut doc, &mut term);
+	assert_eq!(hit(&grid, &doc, &term, left + Vec2::new(0.0, 17.0)), (1, 0));
+	assert_eq!(hit(&grid, &doc, &term, left + Vec2::new(0.0, 34.0)), (2, 2));
+}
+
+#[test]
 fn shift_arrows_select_at_the_shell_but_reach_raw_programs_unmodified() {
 	<stencil_effects::Effects as stencil_ui::Plugin>::register();
 	<stencil_kit::Kit as stencil_ui::Plugin>::register();

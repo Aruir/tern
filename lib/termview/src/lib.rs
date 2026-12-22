@@ -158,6 +158,7 @@
 //! input; hosts scale them with a CSS `transform`.
 
 mod a11y;
+mod bidi;
 mod blocks;
 mod boxdraw;
 mod branch;
@@ -224,7 +225,7 @@ use self::{
 	compose::Composition,
 	keys::{Press, page_scrollback, press, send_key, term_mods},
 	look::cell_text,
-	paint::{Face, Frame, Row, Source},
+	paint::{Face, Frame, Row, RowOrder, Source},
 	pointer::{pointerdown, pointermove, pointerup},
 	segments::{Layout, Pos, Span},
 	track::{bar_move, bar_up},

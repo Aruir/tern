@@ -1,6 +1,10 @@
 //! Drawing a frame from the terminal ([`Grid::draw`]): the rows, the cursor and
 //! the back pill; and a frame's writes ([`Grid::tick`]).
 
+use std::{cell::Ref, ops::Range};
+
+use stencil_term::Prompt;
+
 use super::{wheel::coast, *};
 
 impl Grid {
@@ -43,6 +47,26 @@ impl Grid {
 			.binary_search(&range)
 			.ok()
 			.and_then(|i| u16::try_from(i).ok())
+	}
+
+	/// The drawn row for a range row, if it is in the viewport.
+	pub(super) fn drawn_row<'a>(&self, ui: &'a Document, range: i64) -> Option<Ref<'a, Row>> {
+		let slot = if self.drawn.ranges.is_empty() {
+			u16::try_from(range + self.drawn.offset).ok()?
+		} else {
+			self.slot_of(range)?
+		};
+		Ref::filter_map(ui.painted::<Cells>(self.drawn.rows_el)?, |cells| {
+			cells.frame.rows.get(usize::from(slot))
+		})
+		.ok()
+	}
+
+	/// Maps a painted column on a viewport row to the program's column.
+	pub fn logical_column(&self, ui: &Document, row: u16, col: u16) -> u16 {
+		self
+			.drawn_row(ui, i64::from(row) - self.drawn.offset)
+			.map_or(col, |row| row.logical_col(col))
 	}
 
 	/// Marks the cells and every mirror for repaint.
@@ -131,7 +155,51 @@ impl Grid {
 		self.typing.predict.cull(screen, ui.now);
 		// A held synchronized update draws the frame it began on.
 		let drawn = screen.shown();
+		let held = self.held_line();
+		let marked = compose::marked(&held, self.typing.preedit.as_ref())
+			.filter(|_| self.editor.placement.at.is_none());
+		let composing = marked.as_ref().and_then(|_| {
+			self
+				.typing
+				.predict
+				.cursor()
+				.map(|(r, c)| (i64::from(r), c))
+				.or_else(|| drawn.cursor_cell_range())
+				.map(|(r, _)| r)
+		});
 		let offset = i64::try_from(screen.display_offset()).unwrap_or(0);
+		let prompt_cursor = screen
+			.at_shell_prompt()
+			.then(|| screen.cursor_cell_range().0);
+		let addressed = screen.alt_screen() || screen.mouse_reporting();
+		let mut previous_prompt = None;
+		let mut row_order = |range, has_bar| {
+			if addressed {
+				return RowOrder::Addressed;
+			}
+			// A soft wrap inherits the line's prompt role, including when
+			// the prompt starts above the viewport.
+			let mut at = range;
+			let prompt = loop {
+				if let Some((prev, prompt)) = previous_prompt
+					&& at == prev
+				{
+					break prompt;
+				}
+				match screen.prompt_mark_at_range(at) {
+					Prompt::Start | Prompt::Secondary => break true,
+					Prompt::Output => break false,
+					Prompt::None if screen.wrapped_at_range(at - 1) => at -= 1,
+					Prompt::None => break false,
+				}
+			};
+			previous_prompt = Some((range, prompt));
+			if has_bar || composing == Some(range) || prompt_cursor == Some(range) || prompt {
+				RowOrder::Addressed
+			} else {
+				RowOrder::Bidi
+			}
+		};
 		self.drawn.offset = offset;
 		let has_hidden = self.view.layout.has_hidden();
 		self.drawn.ranges.clear();
@@ -234,18 +302,17 @@ impl Grid {
 							None => runs,
 						}
 					};
-					changed |= if !shown {
-						row.clear()
-					} else if stamped {
-						row.set_from(
-							Source {
+					changed |= if shown {
+						row.set_screen(
+							stamped.then(|| Source {
 								stamp: drawn.row_stamp_at_range(range),
 								abs:   drawn.abs_row_at_range(range),
-							},
+							}),
+							row_order(range, bar.is_some()),
 							runs,
 						)
 					} else {
-						row.set(runs())
+						row.clear()
 					};
 					push_bar(range, bar, &mut styled, &mut bars);
 				}
@@ -269,12 +336,14 @@ impl Grid {
 							None => runs,
 						}
 					};
-					changed |= if !shown {
-						row.clear()
-					} else if stamped {
-						row.set_from(Source { stamp: drawn.row_stamp(v), abs: drawn.abs_row(v) }, runs)
+					changed |= if shown {
+						row.set_screen(
+							stamped.then(|| Source { stamp: drawn.row_stamp(v), abs: drawn.abs_row(v) }),
+							row_order(range, bar.is_some()),
+							runs,
+						)
 					} else {
-						row.set(runs())
+						row.clear()
 					};
 					push_bar(range, bar, &mut styled, &mut bars);
 				}
@@ -312,7 +381,6 @@ impl Grid {
 		// over its row's cells as a row of their own, last: (row, end
 		// column, caret column).
 		let guessed = self.typing.predict.cursor().filter(|_| offset == 0);
-		let held = self.held_line();
 		let cursor_cell_slot = if has_hidden {
 			guessed
 				.map(|(r, c)| (i64::from(r), c))
@@ -329,8 +397,7 @@ impl Grid {
 		} else {
 			guessed.or_else(|| drawn.cursor())
 		};
-		let composition = compose::marked(&held, self.typing.preedit.as_ref())
-			.filter(|_| self.editor.placement.at.is_none())
+		let composition = marked
 			.and_then(|p| {
 				let (r, c) = cursor_cell_slot?;
 				Composition::lay_out(&p, (r, c), screen.cols())
@@ -426,19 +493,27 @@ impl Grid {
 			Some((r, _, caret)) => cursor_shown.then_some((r, caret)),
 			None => cursor,
 		};
-		let (ch, cols) = at
+		let (ch, cols, at) = at
 			.and_then(|(r, c)| {
 				let row = match composed {
 					Some((_, end, _)) if c < end => frame.composed?,
 					_ => usize::from(r),
 				};
-				let runs = frame.rows.get(row)?.runs.as_deref()?;
-				Some(cell_text(runs, c))
+				let row = frame.rows.get(row)?;
+				let col = row.visual_col(c).0;
+				let (ch, cols) = cell_text(row.displayed()?, col);
+				Some((ch, cols, Some((r, col))))
 			})
-			.unwrap_or_default();
-		let field = composed
-			.map(|(r, _, caret)| (r, caret))
-			.or(cursor_cell_slot);
+			.unwrap_or_else(|| (String::new(), 1, at));
+		let field = composed.map(|(r, _, caret)| (r, caret)).or_else(|| {
+			cursor_cell_slot.map(|(r, c)| {
+				let col = frame
+					.rows
+					.get(usize::from(r))
+					.map_or(c, |row| row.visual_col(c).0);
+				(r, col)
+			})
+		});
 		let y = at
 			.and_then(|(r, _)| frame.tops.get(usize::from(r)).copied())
 			.unwrap_or(0.0);
@@ -653,8 +728,13 @@ impl Grid {
 			}
 			return;
 		};
-		let rect =
-			gfx::Rect::new(f32::from(col) * m.w, self.slot_top(ui, row), f32::from(cols) * m.w, m.h);
+		let span = self.slot_extent(ui, row, col..col + cols);
+		let rect = gfx::Rect::new(
+			f32::from(span.start) * m.w,
+			self.slot_top(ui, row),
+			f32::from(span.end - span.start) * m.w,
+			m.h,
+		);
 		let old = self.flash.pulse_rect.replace(rect);
 		if old != Some(rect) {
 			ui.set_style(
@@ -715,21 +795,31 @@ impl Grid {
 		}
 	}
 
+	fn slot_extent(&self, ui: &Document, slot: u16, cols: Range<u16>) -> Range<u16> {
+		if let Some(cells) = ui.painted::<Cells>(self.drawn.rows_el)
+			&& let Some(row) = cells.frame.rows.get(usize::from(slot))
+		{
+			return row.extent(cols);
+		}
+		cols
+	}
+
 	/// The viewport rectangle of the emphasized search hit while it is on
 	/// screen.
 	pub fn hit_rect(&self, ui: &Document) -> Option<gfx::Rect> {
 		let (slot, col, cols) = ui.painted::<Cells>(self.drawn.rows_el)?.frame.hit?;
 		let m = self.sizing.metrics?;
+		let span = self.slot_extent(ui, slot, col..col + cols);
 		let rect = stencil_ui::PxRect::new(gfx::Rect::new(
-			f32::from(col) * m.w,
+			f32::from(span.start) * m.w,
 			self.slot_top(ui, slot),
-			f32::from(cols) * m.w,
+			f32::from(span.end - span.start) * m.w,
 			m.h,
 		));
 		Some(ui.map_box_rect(self.drawn.rows_el, rect).raw())
 	}
 
-	/// The last layout's viewport rectangle of `cols` cells from visible
+	/// The last layout's viewport bounds of `cols` program cells in visible
 	/// (`row`, `col`), once the cell is measured.
 	pub fn cell_rect(&self, ui: &Document, row: u16, col: u16, cols: u16) -> Option<gfx::Rect> {
 		let (node, rect) = self.cell_anchor(ui, row, col, cols)?;
@@ -748,12 +838,16 @@ impl Grid {
 		cols: u16,
 	) -> Option<(NodeId, stencil_ui::PxRect<stencil_ui::LocalPx>)> {
 		let m = self.sizing.metrics?;
+		let mut span = col..col.saturating_add(cols);
+		if let Some(row) = self.drawn_row(doc, i64::from(row) - self.drawn.offset) {
+			span = row.extent(span);
+		}
 		Some((
 			self.drawn.rows_el,
 			stencil_ui::PxRect::new(gfx::Rect::new(
-				f32::from(col) * m.w,
+				f32::from(span.start) * m.w,
 				self.row_top(doc, row),
-				f32::from(cols) * m.w,
+				f32::from(span.end - span.start) * m.w,
 				m.h,
 			)),
 		))
