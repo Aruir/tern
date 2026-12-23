@@ -265,8 +265,11 @@ What each slot does for a mount:
 `sidebar.panel` shows only while the sidebar does: with side tabs, or beside a
 `sidebar.column`. A `sidebar.column` brings its own column, in every layout and
 with tabs along the top too, so a navigator can stay put while tabs and
-sessions switch beside it. With side tabs it replaces their list and filter;
-layouts that head the list with the session button keep that row above it.
+sessions switch beside it. With side tabs it replaces their list and filter,
+which leaves only shortcuts for switching tabs, so list them in the column:
+`cx.session:tabs()` returns them, and `cx.layout:focus` on a tab's pane
+switches to it. Layouts that head the list with the session button keep that
+row above it.
 The user drags its edge, whose width Tern keeps, and hides it to a strip with
 **Show/hide sidebar** ⌘B (Ctrl+Alt+Shift+\\), as with side tabs. Of several
 columns the last mounted shows; phones have none. The mount fills the column
