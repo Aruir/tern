@@ -9,8 +9,9 @@ layout scripting. Because it shares the UI thread, its budgets are short:
 formatters and `available` checks. See
 [Runtime, Budgets, and JIT](../concepts/runtime.md).
 
-The web client runs no Lua, so window halves don't exist there. iOS runs
-them interpreted.
+The web client does not run window halves. The published iOS and Android
+apps run them in the interpreter from their own
+[plugins folders](../concepts/packages.md#the-plugins-folder).
 
 ## Carly's Lua tool
 

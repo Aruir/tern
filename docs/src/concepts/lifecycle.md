@@ -70,7 +70,7 @@ The plugins folder and every package directory outside it (the targets of
 | macOS | FSEvents, recursive |
 | Linux | inotify, one watch per directory (package directories up to 8 levels deep) |
 | Windows | `ReadDirectoryChangesW`, recursive |
-| iOS, and wherever a watch is not live | A poll every 2 s of a fingerprint of the tree (paths, sizes, modification times; 8 levels, 10,000 entries) |
+| iOS, Android, and wherever a watch is not live | A poll every 2 s of a fingerprint of the tree (paths, sizes, modification times; 8 levels, 10,000 entries) |
 
 A watch that is not live (a network volume, Linux running out of inotify
 watches) falls back to the poll. Changes are batched over 300 ms. Any change

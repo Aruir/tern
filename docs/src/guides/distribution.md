@@ -5,7 +5,8 @@ repository. Users install it with `tern plugin install`, which copies it into
 their plugins folder; while you develop, `tern plugin link` loads it from
 where it is. This page covers laying out a repository, every `tern plugin`
 verb that changes the folder, turning plugins on and off, versioning,
-where to install for iOS and remote hosts, and finding and sharing plugins.
+installation on mobile clients and remote hosts, and finding and sharing
+plugins.
 
 ```sh
 tern plugin install github.com/you/tern-k8s
@@ -36,9 +37,9 @@ installed package carries your README, tests and screenshots too. The loader
 reads only `plugin.toml`, the entries, the modules they `require`, the
 `styles` files, and whatever handlers read with `tern.fs`; the rest only
 takes space. Keep large assets and build output out of the repository: the
-package directory is watched for changes, and on Linux and iOS large trees
-cost watches and polling (see [Lifecycle and
-Reload](../concepts/lifecycle.md#watching)).
+package directory is watched for changes, and large trees cost Linux
+watches or mobile polling time (see
+[Lifecycle and Reload](../concepts/lifecycle.md#watching)).
 
 Files a plugin writes at run time belong in `tern.plugin.data`, never in the
 package: an install replaces the package directory, and any change inside it
@@ -219,29 +220,60 @@ Practical rules:
   `save` returned. Data in `tern.kv` and the data folder carries over too;
   store a format number beside it when its shape may change.
 
-## iOS
+## Mobile
 
-Tern on iPhone and iPad has no command line and no `git`. Its plugins folder
-is the app's `Documents/Plugins`, which the Files app shows as On My iPhone
-(or iPad) › Tern › Plugins; Preferences › Plugins says where. Copy a
-package folder there with Files (from iCloud Drive, a share or AirDrop), then
-use the page's Reload button or the palette's **Reload plugins**; the folder
-is also polled for changes every two seconds.
+Neither mobile client has the `tern plugin` CLI or the desktop package
+installer. The phone loads a local package's `window` entry and skips its
+`host` entry. It polls the plugins folder every two seconds. To reload
+immediately, go to **Settings › Plugins** and choose **Reload**.
 
-iOS runs window halves only, and interprets them (no JIT). Host entries are
-skipped: blocks and lenses come from the hosts the app is attached to, and
-appear as long as those hosts have the plugin installed. `tern.process.run`
-raises on iOS, so a window half meant for both checks first:
+### iOS
 
-```lua
-if tern.runtime.os ~= "ios" then
-	tern.process.run({ "git", "status", "--short" }, nil, function(result, _cx)
-		tern.log.warn("git status", result.status)
-	end)
-end
+In the Files app, go to **On My iPhone** or **On My iPad**, then open
+**Tern › Plugins**. Copy the package folder there with `plugin.toml`
+directly inside it. This is the app's `Documents/Plugins` folder.
+
+### Android
+
+Tern reads `files/Documents/Plugins` relative to its private app data
+directory (typically `/data/user/0/so.stencil.tern/` for the primary user).
+This is not the shared `Documents` folder or
+`Android/data/so.stencil.tern/files`. A file manager or USB file transfer
+cannot copy a package into this private directory on a stock device, and
+the published APK has no in-app import. There is no supported way to
+install a local window half in the published APK on a stock device.
+
+To test a window half, use a development APK built with
+`just tern-android --debuggable`. From a computer with ADB connected to the
+device, run these commands from the parent of the `my-plugin` package
+folder:
+
+```sh
+adb shell run-as so.stencil.tern mkdir -p files/Documents/Plugins
+tar -cf - my-plugin | adb shell -T run-as so.stencil.tern tar -xf - -C files/Documents/Plugins
 ```
 
-See the [Support Matrix](../concepts/support-matrix.md).
+`run-as` works with a debuggable APK, not the published APK. After reloading,
+verify the plugin shows **Ready** under **Settings › Plugins** on the phone.
+
+### Using a plugin with a paired host
+
+Install the plugin on the paired host for its host half, and on the phone
+for its window half. A [block's `view` function](blocks.md#what-a-block-is)
+runs on the host; the phone displays the result without a local install.
+If the block instead ships an `ui` entry, Tern sends that bundle to the
+phone separately; it is not the plugin's `window` entry.
+
+A [`tern.route.open`](routing.md) handler runs on the phone only if the
+phone loaded the package's window half. Installing the plugin on the host
+does not send that handler to the phone. If the handler opens a plugin
+block for a file on the paired host, the block type must also be installed
+and enabled on that host.
+
+`tern.process.run` and `tern.process.spawn` raise on both mobile clients.
+Use `tern.runtime.os` (`"ios"` or `"android"`) to skip local process calls,
+or move that work to the host half. See the
+[Support Matrix](../concepts/support-matrix.md) for runtime differences.
 
 ## Remote hosts
 

@@ -38,7 +38,7 @@ Tern's panes, and the authoritative copy of each pane's screen, live in the
 session daemon. Windows attach to the daemon and mirror the screens; when a
 window quits, its panes keep running. Anything a plugin adds to a pane has to
 live on that side too, or it would disappear with the window that added it
-and never reach the other windows, the iOS client or the web tab. That is the
+and never reach other windows, mobile clients or the web tab. That is the
 host half.
 
 UI state is different: a window's tabs, focus, palette, keymap, chrome and
@@ -58,7 +58,7 @@ content.
 | Desktop window attached to the session daemon | In the daemon | In the window |
 | Desktop window running its panes without a daemon | In the window's process, on worker threads | In the window |
 | Remote host attached to your window | On the remote host, in its daemon, from its plugins folder | Yours applies to every pane in your windows, remote ones included |
-| iOS client | Not run (host entries are skipped) | Run, interpreted |
+| iOS and Android clients | Not run (host entries are skipped) | Run from packages on the device, interpreted in published builds |
 | Web tab | Not run (no Lua) | Not run (no Lua) |
 
 **Daemon.** The daemon loads its machine's plugins when it starts, before it
@@ -84,10 +84,10 @@ window half is local: it runs from your plugins folder and sees every pane
 in your windows, local and remote. Install a host half on the machine whose
 panes it should serve.
 
-**iOS.** The iOS client runs window halves from its Files-app plugins folder
-(see [Packages and Manifests](packages.md#directories)) in the interpreter,
-and skips host entries. It shows blocks and lens views from the hosts it is
-attached to.
+**Mobile.** iOS and Android load window halves from their own
+[plugins folders](packages.md#the-plugins-folder) and skip host entries.
+Blocks and lens views come from attached hosts. An attached host's catalog
+does not install that host's window halves on the phone.
 
 **Web tab.** The web tab runs no Lua at all. It still receives the catalog
 of its one host, the machine serving the page, so it opens the same lens
@@ -132,8 +132,8 @@ same way a program would: every handler is followed by one frame of changes
 to its view (and a title update when the title changed), written into the
 pane's output. Because those bytes go through the pane like any program's:
 
-- every window attached to the session mirrors the block, and so do iOS and
-  the web tab;
+- every window attached to the session mirrors the block, including mobile
+  clients and the web tab;
 - scripts read it, and the daemon's state file keeps it like any pane;
 - after a daemon restart, the daemon starts the block again from the state
   its `save` returned last, on a blank screen.
@@ -145,9 +145,9 @@ through the pane's link. See [Blocks](../guides/blocks.md).
 
 A command lens reads a shell command's output and shows a native view in its
 place. Unlike a block, the pane's output belongs to the shell, and every
-replica of the pane (the daemon's screen, each window's mirror, iOS, the web
-tab) parses the same bytes and decides on its own, at the moment the command
-starts, whether the output becomes a lens block. The replicas must all reach
+replica of the pane (the daemon's screen, each desktop or mobile window's
+mirror, the web tab) parses the same bytes. Each decides when the command
+starts whether the output becomes a lens block. The replicas must all reach
 the same decision, or their screens would disagree about which blocks exist.
 
 Only the host runs Lua, so the decision cannot depend on Lua. Whether a

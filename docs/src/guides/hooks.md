@@ -22,7 +22,7 @@ Hooks belong to the host half, which runs where the panes run:
 - **Remote hosts** run their own plugins' host halves for their panes. Your
   machine's host half never hears about a remote host's panes; your window
   half does, through window events.
-- **iOS** runs no host halves.
+- **iOS and Android** run no host halves.
 
 Because the host half runs in the daemon, `tern.getenv`, `tern.fs` and
 `tern.process` there see the daemon's environment and machine, not a

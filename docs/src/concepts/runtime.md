@@ -266,7 +266,8 @@ out unless built with the `luau-jit` feature, and interpret. The macOS app is
 signed with the `com.apple.security.cs.allow-jit` entitlement, which the
 hardened runtime requires before a process may create executable memory. iOS
 forbids executable memory to apps, so Tern on iOS is built without the code
-generator and always interprets. Plugin code is the same in both modes; only
+generator and always interprets. The published Android APK also omits the
+code generator and interprets. Plugin code is the same in both modes; only
 speed differs.
 
 `tern.runtime.jit` is `true` when native code generation is enabled for the
@@ -277,7 +278,7 @@ What `jit` can and cannot tell you:
 
 | `jit` reports | `jit` does not report |
 | --- | --- |
-| The build includes Luau's code generator (false on iOS and in development builds) | Whether a particular function was compiled to native code |
+| The build includes Luau's code generator (false on iOS, in the published Android APK, and by default in development builds) | Whether a particular function was compiled to native code |
 | The CPU is supported by the code generator, checked when the VM is created | Whether the operating system actually granted executable memory |
 | | Anything about the other half or another host; each VM reports its own |
 

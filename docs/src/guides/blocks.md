@@ -1,8 +1,8 @@
 # Blocks
 
 A plugin block is a pane whose program is your Lua. It lives in the session
-daemon's pane table like a shell, so every window, the iOS app and the web
-client show it, and it survives closed windows, plugin reloads and daemon
+daemon's pane table like a shell, so attached desktop, mobile and web
+clients show it, and it survives closed windows, plugin reloads and daemon
 restarts. This page covers how a block is defined, rendered, driven by keys,
 events and background work, saved and restored, and opened.
 

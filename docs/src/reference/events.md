@@ -137,8 +137,8 @@ delivering the event.
   order.
 - Where the panes run decides who emits: the session daemon emits them for
   its panes; a window that runs its panes without a daemon emits them for
-  its local panes itself. iOS runs no host halves, so no host event fires
-  there.
+  its local panes itself. Neither iOS nor Android runs host halves, so host
+  events fire on the attached hosts, not on the phone.
 
 ## The spawn filter
 
@@ -244,7 +244,7 @@ it.
   or another control character, as `reopen must return a non-blank command
   line without control characters`. Either way Tern's command stays.
 - Only the session daemon reopens chats, so the filter never runs in a
-  window that runs its panes itself, nor on iOS.
+  window that runs its panes itself, nor on iOS or Android.
 
 ## `unload` and `process_exit`
 

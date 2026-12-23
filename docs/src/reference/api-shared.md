@@ -53,8 +53,8 @@ type RuntimeInfo = {
 
 | Field | Value |
 | --- | --- |
-| `os` | `"macos"`, `"linux"`, `"windows"` or `"ios"` |
-| `jit` | `true` when Luau native code generation is active for this VM; always `false` on iOS and in development builds |
+| `os` | `"macos"`, `"linux"`, `"windows"`, `"ios"` or `"android"` |
+| `jit` | `true` when Luau native code generation is active for this VM; `false` on iOS, in the published Android APK, and by default in development builds |
 
 See [Runtime, Budgets, and JIT](../concepts/runtime.md#jit).
 
@@ -508,7 +508,7 @@ Raises at the call:
 - `tern.process.run: argv is empty`;
 - `tern.process.run <program>: <error>` when the program cannot be started
   (not found, not executable, bad `cwd`);
-- `tern.process is not available on iOS` on iOS, in every case.
+- `tern.process is not available on iOS` on iOS and Android (the same English message on both).
 
 A non-zero exit is not an error: check `status`. Pending callbacks are
 dropped when the VM is (a reload, a daemon upgrade in place); the process
@@ -600,7 +600,7 @@ Raises at the call:
 - `tern.process.spawn <program>: <error>` when the program cannot be started;
 - `tern.process.spawn: split must be "lines" or "chunks", not <value>`;
 - `tern.process.spawn is not available to Carly` in Carly's VM;
-- `tern.process is not available on iOS` on iOS, in every case.
+- `tern.process is not available on iOS` on iOS and Android (the same English message on both).
 
 `child:kill` raises on any other signal name.
 
@@ -661,9 +661,9 @@ In the host context that is the session
 daemon's machine, so a remote host's plugins fetch from that host; in the
 window context it is the machine showing the window. When the whole response
 has been read, or the request failed, `cb` runs on the VM's thread as hook
-`fetch`. Unlike `tern.process.run`, it works on iOS. At most 16 requests of
-all plugins in the process run at once; the rest wait their turn, and their
-timeouts start when they do.
+`fetch`. Unlike `tern.process.run`, it works on iOS and Android. At most
+16 requests across all plugins in the process run at once; the rest wait
+their turn, and their timeouts start when they do.
 
 Without `cb`, `fetch(url, opts?)` returns an `Awaitable<FetchResult>`.
 Network errors still set `result.error`; malformed arguments still raise

@@ -165,9 +165,10 @@ half's processes over. A plugin that supervises a program should stop it
 in a `tern.on("unload")` handler, or it starts a second copy after every
 reload.
 
-On iOS there are no processes: `tern.process.run` raises `tern.process is not
-available on iOS`. Check `tern.runtime.os` when a window half should also
-work on iPad.
+On iOS and Android, `tern.process.run` raises
+`tern.process is not available on iOS` (the same English message on both).
+Check `tern.runtime.os` (`"ios"` or `"android"`) before starting a process
+from a window half that also runs on phones.
 
 ## Long-running children: `tern.process.spawn`
 
@@ -276,8 +277,8 @@ place: the new daemon takes the children over, and only their ends reach
 the new VM.
 
 `tern.process.spawn` raises where `run` does (an empty `argv`, a program
-that can't start, iOS), on a bad `split` or `kill` signal, and in Carly's
-`lua` tool.
+that can't start, iOS or Android), on a bad `split` or `kill` signal, and
+in Carly's `lua` tool.
 
 ## Network: `tern.fetch`
 
@@ -290,8 +291,7 @@ Sends one HTTP request off the calling thread and calls
 `callback(result, cx?)` on the owning thread when the whole response has
 arrived or the request failed; without a callback it returns an awaitable.
 Use it to talk to web APIs, webhooks and local servers without starting
-`curl`. Unlike processes it works on iOS, so a window half on iPad reaches
-the network this way.
+`curl`. Unlike `tern.process`, `tern.fetch` works on iOS and Android.
 
 The request leaves from the context's machine: a host half fetches from the
 session daemon's machine (a remote host's plugins fetch from that host), a

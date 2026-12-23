@@ -51,8 +51,8 @@ complete list of what a plugin can do directly. It is not a narrow list.
 | Reach | Host half | Window half |
 | --- | --- | --- |
 | Files | `tern.fs` reads, writes and removes any path the daemon's user can, on the host | The same, on the machine the window runs on |
-| Programs | `tern.process.run` and `tern.process.spawn` start any program with any arguments, inheriting the daemon's environment plus `TERN_PLUGIN_DATA` | The same, from the window's process, plus `TERN_WINDOW_KEY`; raises on iOS |
-| Network | `tern.fetch` sends any HTTP(S) request, with any method, headers and body, from the daemon's machine | The same, from the machine the window runs on, iOS included |
+| Programs | `tern.process.run` and `tern.process.spawn` start any program with any arguments, inheriting the daemon's environment plus `TERN_PLUGIN_DATA` | The same, from the window's process, plus `TERN_WINDOW_KEY`; both raise on iOS and Android |
+| Network | `tern.fetch` sends any HTTP(S) request, with any method, headers and body, from the daemon's machine | The same, from the machine the window runs on, including iOS and Android |
 | Environment | `tern.getenv` reads the daemon's environment | `tern.getenv` reads the window's environment |
 | Keychain | Nothing | `tern.secrets` reads and writes this plugin's own secrets in the system keychain; it cannot name another plugin's |
 | Shell input | `tern.pane.write` types into any pane on the host | `cx:run` types into any pane in the window, remote hosts' panes included |

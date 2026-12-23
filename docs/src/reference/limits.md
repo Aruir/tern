@@ -112,7 +112,7 @@ truncate, so cap long views yourself.
 | `tern.fetch` redirects | 10 | The request fails with `error` |
 | `tern.json.encode` nesting | 128 levels | Raises `cannot encode tables nested this deep (or cyclic) as JSON` |
 | Integers in JSON | Exact up to 2^53 | Larger integral numbers encode as floats |
-| `tern.process` on iOS | Not available | Raises `tern.process is not available on iOS` |
+| `tern.process` on iOS and Android | Not available | Raises `tern.process is not available on iOS` in English on both |
 
 Timers, processes, requests in flight, `tern.kv` keys and `tern.fs` reads
 have no count or size caps of their own; the VM's memory limit and the call
@@ -123,7 +123,7 @@ budget bound them.
 | Limit | Value | Meaning |
 | --- | --- | --- |
 | Change batching | 300 ms | Changes within this window cause one reload |
-| Fallback poll interval | 2 s | Where no native watch is live (iOS, network volumes, inotify exhausted) |
+| Fallback poll interval | 2 s | Where no native watch is live (iOS, Android, network volumes, inotify exhausted) |
 | Poll fingerprint depth | 8 directory levels | Deeper changes aren't noticed by the poll |
 | Poll fingerprint size | 10,000 entries | Entries past this aren't noticed by the poll |
 

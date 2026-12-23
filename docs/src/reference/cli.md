@@ -3,8 +3,8 @@
 `tern plugin` manages the packages in this machine's plugins folder and asks
 the session daemon to reload them. It works on files and on the running
 daemon only; `tern plugin test` alone runs plugin Lua, in a headless Tern of
-its own. iOS has no command line: copy packages into the Files app's
-Tern › Plugins folder instead.
+its own. iOS and Android have no `tern plugin` CLI. See
+[Distribution](../guides/distribution.md#mobile) for mobile installation options.
 
 `tern docs` prints this book from the command line, without a network or a
 browser: see [`tern docs`](#tern-docs) below.

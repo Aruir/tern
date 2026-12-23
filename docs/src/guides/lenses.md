@@ -83,7 +83,7 @@ output you can actually read.
 ### Why claims are declarative
 
 Every replica of a pane runs the same terminal on the same bytes: the
-daemon, each window showing the pane, the iOS app and the web client. Each
+daemon and each desktop, mobile and web client showing the pane. Each
 must divert the same commands into the same blocks, but only the host runs
 your Lua. So the claim is decided by data every replica has (the manifest's
 globs, sent to windows in the plugin catalog) before any Lua runs. That is

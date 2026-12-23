@@ -158,7 +158,7 @@ Raised by `tern` members; the member pages give each in context.
 | `tern.process.run: argv is empty` | `tern.process.run` | |
 | `tern.process.run <program>: <io error>` | `tern.process.run` | The program could not start (not found, not executable) |
 | `tern.process.run(argv, opts?, cb): bad arguments` | `tern.process.run` | The arguments after `argv` are not `cb` or `opts, cb` |
-| `tern.process is not available on iOS` | `tern.process.run` | iOS forbids starting processes; branch on `tern.runtime.os` |
+| `tern.process is not available on iOS` | `tern.process.run`, `tern.process.spawn` | Tern cannot start plugin processes on iOS or Android; branch on `tern.runtime.os` |
 | `tern.fetch(url, opts?, cb): bad arguments` | `tern.fetch` | The arguments are not `(url, cb)`, `(url, opts, cb)` or `(url, nil, cb)` |
 | `tern.fetch <url>: not an absolute http or https URL` | `tern.fetch` | Another scheme, a relative URL, or no host |
 | `tern.fetch <url>: <reason>` | `tern.fetch` | The URL, method, a header name or a header value is malformed; `<reason>` comes from the HTTP library (`invalid uri character`, `invalid HTTP method`, `invalid HTTP header name`, `failed to parse header value`). Network failures never raise; they arrive in `result.error` |
@@ -189,8 +189,8 @@ Raised by `tern` members; the member pages give each in context.
 | ``could not start block `<kind>` ``, the second value `cx.layout:tab` returns (not raised, not toasted) | A leaf of the workspace names a kind no Ready plugin on the host defines. The first leaf: no tab opens (the id is `nil`). A later one: it and its subtree are left out, the rest is built and named. Several are comma-separated | Install the plugin on that host, or fix the kind |
 
 Block types live on the host that runs the pane: a remote host needs the
-plugin installed there. iOS runs no host halves, so plugin blocks run only on
-the hosts an iOS device connects to.
+plugin installed there. iOS and Android run no host halves, so their plugin
+blocks run only on attached hosts.
 
 ## Log-only messages
 

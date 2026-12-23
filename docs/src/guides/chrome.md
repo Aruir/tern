@@ -649,8 +649,9 @@ tern.command({
 poll()
 ```
 
-`tern.process.run` raises on iOS; a plugin meant for iPad checks
-`tern.runtime.os` first. See [Files, Processes, and Storage](io.md).
+`tern.process.run` raises on iOS and Android; check `tern.runtime.os` before
+starting the poll in a plugin meant for phones. See
+[Files, Processes, and Storage](io.md).
 
 ### Styling segments, a widget and a block
 

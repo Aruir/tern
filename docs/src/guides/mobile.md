@@ -3,7 +3,7 @@
 Tern on a phone or tablet is a window onto the sessions of your computer:
 the terminals, agent chats and tabs run on the computer, and the app shows
 and drives them over Tern's remote connection. This page covers getting the
-app, pairing it with a computer, and adding hosts by hand.
+app, pairing it with a computer, adding hosts by hand, and using plugins.
 
 ## Getting the app
 
@@ -46,6 +46,18 @@ your `authorized_keys`, so later connections need no code.
 
 On the phone's first screen, **Add a host by address** connects to a host
 you name instead of scanning a code.
+
+## Plugins
+
+A plugin installed on your paired computer can show its blocks and lens
+views on your phone without being installed there. Its window half, such
+as a handler that takes over file opens, only runs if you install the
+package on the phone too. On iPhone and iPad you can copy packages with
+Files. The published Android APK has no way to import a package into its
+private plugins folder on a stock device.
+
+See [Distribution](distribution.md#mobile) for the folders, the Android
+development setup, and how the two halves work together.
 
 ## Notifications and the Live Activity
 
