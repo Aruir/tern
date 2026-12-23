@@ -1577,6 +1577,8 @@ impl Client {
 			state.child_pid = None;
 			state.inbox = Some(inbox.clone());
 			state.cold_inbox = None;
+			state.told = Some((spawn.cols, spawn.rows));
+			state.strayed = false;
 			panes.pull.spawned(pane);
 			inbox
 		};
@@ -1800,10 +1802,33 @@ impl Client {
 	}
 
 	/// Closes this window for good, not as the app quits: unless another
-	/// window shows its key, the daemon ends that key's programs and forgets
-	/// its structure, so no launch reopens it.
+	/// window holds its key ([`Client::viewers`]), the daemon ends that
+	/// key's programs and forgets its structure, so no launch reopens it.
 	pub fn close_window(&self) {
 		self.shared.send(&Request::CloseWindow);
+	}
+
+	/// Has the daemon tell this window who else views its sessions
+	/// ([`Client::viewers`]).
+	pub fn follow_viewers(&self) {
+		self.shared.offer(Offer::Viewers);
+	}
+
+	/// Who else views the window's sessions, as the daemon last said
+	/// ([`Client::follow_viewers`]); nobody from a daemon older than
+	/// [`wire::VIEWERS_LEVEL`].
+	pub fn viewers(&self) -> wire::Viewers {
+		self.shared.session.lock().viewers.clone()
+	}
+
+	/// The window's user asked for the sessions it shows here, or has them
+	/// on screen ([`Request::Viewed`]): from now on another window of the
+	/// key closing for good ends none of them.
+	pub fn viewed(&self) {
+		let bit = Offer::Viewed as u8;
+		if self.shared.meta.offers.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
+			self.shared.send(&Request::Viewed);
+		}
 	}
 
 	/// Ends pane `pane`'s program.
@@ -2698,7 +2723,8 @@ impl Client {
 	}
 
 	/// Subscribes to `events` (replacing an earlier subscription); they
-	/// arrive on the feed, which ends the subscription when dropped.
+	/// arrive on the feed ([`Request::Subscribe`]), which ends the
+	/// subscription when dropped.
 	pub fn subscribe(&self, events: Events) -> EventFeed {
 		let (tx, rx) = flume::unbounded();
 		self.shared.session.lock().feed = Some((events, tx));
@@ -2916,6 +2942,7 @@ impl Client {
 			complete,
 			fold_lines,
 			no_tray,
+			keep_commands,
 		} = env;
 		self.shared.send(&Request::Surfaces {
 			enabled,
@@ -2926,6 +2953,7 @@ impl Client {
 			hour12,
 			fold_lines,
 			no_tray,
+			keep_commands,
 		});
 	}
 
@@ -3179,6 +3207,12 @@ impl Client {
 	/// gateway posts ([`Client::omp_session`]).
 	pub fn runs_omp(&self) -> bool {
 		self.shared.level() >= wire::OMP_LEVEL
+	}
+
+	/// Whether the daemon (as its last welcome said) runs `omp usage --json`
+	/// for a window ([`Client::usage_session`]).
+	pub fn runs_omp_usage(&self) -> bool {
+		self.shared.level() >= wire::OMP_USAGE_LEVEL
 	}
 
 	/// Whether the daemon (as its last welcome said) hosts Carly for a

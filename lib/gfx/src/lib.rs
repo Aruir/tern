@@ -145,6 +145,8 @@ pub use scene::{
 	VibrancyLevel,
 };
 pub use scope::ErrorScope;
+#[cfg(native)]
+pub use sense::finish_sensing;
 pub use sense::{BackdropStats, Sense, SenseSink, Sensed};
 pub use shader_patch::patch_wgsl;
 #[cfg(feature = "shader-patch")]

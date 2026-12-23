@@ -5424,6 +5424,47 @@ fn an_ask_note_grows_with_its_lines_then_scrolls() {
 	assert_eq!(measure("short").0, one, "deleting lines releases the extra space");
 }
 
+/// A folded question's long note is cut inside the card, beside option pills
+/// (a wrapping row) and beside a typed answer, which stays whole.
+#[test]
+fn a_folded_questions_long_note_is_cut_inside_the_card() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(420.0, 600.0, 1.0);
+	let long = "keep the old rows until the migration is done ".repeat(8);
+	let note = |id: &str| {
+		json!({"id": id, "k": "text", "p": {"role": "omp.ask.fold.note", "truncate": "end", "lines": 1,
+			"spans": [{"s": "dim", "t": "✎ "}, {"s": "em", "t": long}]}})
+	};
+	pane.main(&[json!({"id": "ask", "k": "col", "p": {"role": "omp.ask.card"}, "c": [
+		{"id": "picked", "k": "col", "p": {"role": "omp.ask.fold"}, "c": [
+			{"id": "pills", "k": "row", "p": {"role": "omp.ask.pills", "align": "center", "wrap": true}, "c": [
+				{"id": "pill", "k": "button", "p": {"role": "omp.ask.pill", "text": "Option A", "on": true}},
+				note("picked-note"),
+			]},
+		]},
+		{"id": "typed", "k": "col", "p": {"role": "omp.ask.fold"}, "c": [
+			{"id": "answered", "k": "row", "p": {"role": "omp.ask.pills", "align": "center"}, "c": [
+				{"id": "answer", "k": "text", "p": {"role": "omp.ask.fold.answer", "truncate": "end",
+					"lines": 1, "text": "SQLite"}},
+				note("typed-note"),
+			]},
+		]},
+	]})]);
+	for (fold, row, note) in
+		[("picked", "pills", "picked-note"), ("typed", "answered", "typed-note")]
+	{
+		let [fold, row, note] = [fold, row, note].map(|id| pane.el(id).expect(id));
+		let [outer, track, cut] = [fold, row, note].map(|el| pane.app.ui.rect(el).raw());
+		let edge = outer.x + outer.w;
+		assert!(track.x + track.w <= edge, "the row {track:?} leaves the question {outer:?}");
+		assert!(cut.x + cut.w <= edge, "the note {cut:?} leaves the question {outer:?}");
+		let text = pane.app.ui.text_content(note);
+		assert!(text.ends_with('…'), "the note is not cut: {text}");
+	}
+	let answer = pane.el("answer").expect("answer");
+	assert_eq!(pane.app.ui.text_content(answer), "SQLite", "the note gives way first");
+}
+
 #[test]
 fn the_composer_grows_to_contain_wrapped_drafts() {
 	for in_row in [false, true] {
@@ -6298,6 +6339,40 @@ fn an_ime_composition_draws_at_the_focused_editors_caret() {
 	pane.view.compose(ui, None);
 	pane.sync();
 	assert!(!drawn(&pane, "ed").contains('['));
+	// A keyboard may start composing the word under the caret again on
+	// Backspace.
+	pane.frame(json!([["set", "ed", {"text": "a duplicates!", "cursor": 12}]]));
+	pane.sync();
+	pane
+		.view
+		.host_select(&mut pane.app.ui, 2, 12)
+		.expect("native selection");
+	for word in ["duplicates", "duplicate"] {
+		let marked = Preedit { text: word.into(), cursor: None };
+		pane.view.compose(&mut pane.app.ui, Some(&marked));
+		assert_eq!(drawn(&pane, "ed"), format!("a [{word}]|!"));
+	}
+	pane.view.compose(&mut pane.app.ui, None);
+	assert_eq!(drawn(&pane, "ed"), "a duplicates|!");
+
+	let marked = Preedit { text: "duplicate".into(), cursor: None };
+	pane.view.compose(&mut pane.app.ui, Some(&marked));
+	pane.view.compose(&mut pane.app.ui, None);
+	let commit = pane
+		.view
+		.edit(&mut pane.app.ui, EditOp::Insert("duplicate"))
+		.expect("commit over native selection");
+	assert_eq!(
+		commit.event,
+		Some(
+			json!({"ev": "edit", "sf": "s1", "id": "ed", "from": 2, "to": 12, "text": "duplicate", "cursor": 11, "len": 13})
+		)
+	);
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("published");
+	assert_eq!(host.text, "a duplicate!");
 }
 
 /// A click on an action commits the composition under way first: a
@@ -6505,6 +6580,72 @@ fn a_caret_after_a_wrapping_composition_draws_at_its_end() {
 }
 
 #[test]
+fn a_hosted_composer_publishes_only_the_edges_of_inline_references() {
+	let mut pane = Pane::new();
+	let mut config = *pane.app.ui.host_config();
+	config.caps.text_interaction = true;
+	pane.app.ui.set_host_config(config);
+	let chip = "\u{f41b} #200";
+	let before = format!("{chip}\niPad, as the recording shows.");
+	let text = format!("{before} {chip}");
+	let len = text.encode_utf16().count();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"text": before, "cursor": len - 7,
+				"decor": [{"from": 0, "to": 6, "s": "success strong", "atom": true}]}},
+		]}],
+		["focus", "ed"],
+	]));
+	pane.sync();
+	let publish = |pane: &mut Pane| pane.view.host_text(&mut pane.app.ui, true).expect("hosted");
+	publish(&mut pane);
+	pane.sync();
+	pane.view.sent(&mut pane.app.ui, EditSent::Text(" #200"));
+	let query = format!("{before} #200");
+	pane.frame(json!([["set", "ed", {"text": query, "cursor": len - 2}]]));
+	pane.sync();
+	// Arrow Up changes the remote suggestion; Tab accepts it. Both
+	// reach the hosted editor as non-typing keys.
+	pane.view.sent(&mut pane.app.ui, EditSent::Other);
+	pane.sync();
+	let pending = publish(&mut pane);
+	assert_eq!(pending.selection, (query.len(), query.len()));
+	pane.view.sent(&mut pane.app.ui, EditSent::Other);
+	let decor = |atom: bool| {
+		json!([
+			{"from": 0, "to": 6, "s": "success strong", "atom": true},
+			{"from": len - 6, "to": len, "s": "success strong", "atom": atom}
+		])
+	};
+	pane.frame(json!([["set", "ed", {"text": text, "cursor": len, "decor": decor(true)}]]));
+	pane.sync();
+	let host = publish(&mut pane);
+	assert_eq!(host.selection, (text.len(), text.len()));
+	let [first, last] = host.lines.as_slice() else {
+		panic!("expected two lines: {:?}", host.lines);
+	};
+	assert!(matches!(first.stops.as_slice(), [(0, _), (b, _)] if *b == chip.len()));
+	let &[(start, _), (end, x)] = last.stops.last_chunk().expect("reference edges");
+	assert_eq!((start, end), (text.len() - chip.len(), text.len()));
+	assert!((host.caret.x - x).abs() < 2.0, "host and editor agree on the trailing edge");
+	pane.view.sent(&mut pane.app.ui, EditSent::Text(" next"));
+	pane.sync();
+	let typed = publish(&mut pane);
+	assert_eq!(typed.text, format!("{text} next"));
+	assert_eq!(typed.selection, (typed.text.len(), typed.text.len()));
+	assert!(typed.lines[1].stops.iter().any(|&(b, _)| b == end));
+
+	// Same text and style, but the label is now editable character by character.
+	pane.frame(json!([["set", "ed", {"text": typed.text, "cursor": len + 5}]]));
+	pane.sync();
+	publish(&mut pane);
+	pane.frame(json!([["set", "ed", {"decor": decor(false)}]]));
+	pane.sync();
+	let editable = publish(&mut pane);
+	assert!(editable.lines[1].stops.iter().any(|&(b, _)| b == end - 2));
+}
+
+#[test]
 fn line_ends_reach_past_an_image_chip() {
 	// omp's attachment tokens start with a Nerd icon, drawn as an inline
 	// block of its own: Home and End still reach the drawn line's ends,
@@ -6632,6 +6773,64 @@ fn native_editing_selects_by_layout_and_hands_the_program_one_edit() {
 	pane.frame(json!([["set", "ed", {"mode": "NORMAL"}]]));
 	pane.sync();
 	assert!(!pane.view.accepts(&pane.app.ui, up));
+}
+
+#[test]
+fn prompt_completions_publish_composing_edits_only_at_a_trigger() {
+	let mut pane = Pane::new();
+	pane.frame(json!([
+		["add", "dock", "s1", null, {"id": "dock", "k": "col", "c": [
+			{"id": "ed", "k": "editor", "p": {"role": "omp.editor"}},
+		]}],
+		["focus", "ed"],
+	]));
+	for (text, live) in [
+		("/", true),
+		("/review", true),
+		("/review draft", false),
+		("look at @src", true),
+		("é ^file", true),
+		("#issue", true),
+		("a@b", false),
+		("see /path", false),
+		("hello", false),
+	] {
+		pane.frame(json!([["set", "ed", {"text": text, "cursor": text.encode_utf16().count()}]]));
+		pane.sync();
+		let host = pane
+			.view
+			.host_text(&mut pane.app.ui, true)
+			.expect("published");
+		assert_eq!(host.live, live, "{text}");
+	}
+	for (text, marked, live) in [
+		("", "/rev", true),
+		("look at ", "@src", true),
+		("look at @", "src", true),
+		("mail", "@src", false),
+		("/review", " draft", false),
+		("/", "review draft", false),
+		("", "hello @src", false),
+	] {
+		pane.frame(json!([["set", "ed", {"text": text, "cursor": text.len()}]]));
+		pane.sync();
+		let preedit = stencil_ui::input::Preedit { text: marked.into(), cursor: None };
+		pane.view.compose(&mut pane.app.ui, Some(&preedit));
+		let host = pane
+			.view
+			.host_text(&mut pane.app.ui, true)
+			.expect("published");
+		assert_eq!(host.live, live, "{text}{marked}");
+		assert_eq!(host.text, text, "preedit stays out of the committed mirror");
+		pane.view.compose(&mut pane.app.ui, None);
+	}
+	pane.frame(json!([["set", "ed", {"role": "omp.editor.ask", "text": "@src", "cursor": 4}]]));
+	pane.sync();
+	let host = pane
+		.view
+		.host_text(&mut pane.app.ui, true)
+		.expect("published");
+	assert!(!host.live, "ordinary fields keep preedit");
 }
 
 /// Typing the program has yet to show: native edits and the host's text
@@ -10030,6 +10229,56 @@ fn clicks_resolve_actions_against_the_document() {
 	);
 }
 
+/// A click action keeps a node as wide as its content, but for a list and a
+/// folded question, whose rows are pressed anywhere across the column.
+#[test]
+fn clickable_lists_and_folded_questions_fill_their_column() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "column", "k": "col", "c": [
+		{"id": "list", "k": "list", "p": {"actions": {"click": "select"}},
+			"c": [{"id": "i", "k": "item", "p": {"label": "short"}}]},
+		{"id": "fold", "k": "col", "p": {"role": "omp.ask.fold", "actions": {"click": "open"}},
+			"c": [{"id": "f", "k": "text", "p": {"text": "short"}}]},
+		{"id": "chip", "k": "row", "p": {"actions": {"click": "go"}},
+			"c": [{"id": "c", "k": "text", "p": {"text": "short"}}]},
+	]})]);
+	let [column, list, fold, chip] = ["column", "list", "fold", "chip"].map(|id| {
+		let el = pane.el(id).expect(id);
+		pane.app.ui.rect(el).raw().w
+	});
+	assert!((list - column).abs() < 1.0, "the list: {list} of {column}");
+	assert!(fold >= column, "the folded question: {fold} of {column}");
+	assert!(chip < column / 2.0, "the chip: {chip} of {column}");
+}
+
+/// A row longer than its pane wraps there instead of widening the list past
+/// the pane's edge, where its text was cut off.
+#[test]
+fn a_clickable_list_wraps_a_long_row_in_a_narrow_pane() {
+	let mut pane = Pane::new();
+	pane.app.ui.set_viewport(420.0, 600.0, 1.0);
+	let long = "Old hits are pruned from the front of the window on every call. ".repeat(4);
+	pane.frame(json!([["add", "layer", "s1", null, {"id": "layer", "k": "col"}],
+		["add", "ov", "layer", null, {"id": "ov", "k": "overlay", "p": {
+			"size": "full", "modal": true, "role": "omp.overlay.annotateText", "head": "Annotate text",
+		}, "c": [{"id": "body", "k": "col", "c": [
+			{"id": "pane", "k": "col", "p": {"role": "omp.review.pane", "grow": 1}, "c": [
+				{"id": "lines", "k": "list", "p": {"role": "omp.review.text", "actions": {"click": "select"}}, "c": [
+					{"id": "short", "k": "item", "p": {"label": "short", "value": "1"}},
+					{"id": "long", "k": "item", "p": {"label": long, "value": "2"}},
+				]},
+			]},
+		]}]}]]));
+	pane.sync();
+	let [column, list, short, long] = ["pane", "lines", "short", "long"].map(|id| {
+		let el = pane.el(id).expect(id);
+		pane.app.ui.rect(el).raw()
+	});
+	assert!((list.w - column.w).abs() < 1.0, "the list: {} of {}", list.w, column.w);
+	assert!(long.w <= column.w, "the long row: {} of {}", long.w, column.w);
+	assert!(long.h > short.h * 1.5, "it wraps: {} over {}", long.h, short.h);
+}
+
 #[test]
 fn an_items_field_edits_the_row_in_its_labels_place() {
 	let mut pane = Pane::new();
@@ -10067,6 +10316,32 @@ fn an_items_field_edits_the_row_in_its_labels_place() {
 	assert!(!pane.app.ui.has_class(label, "sf-hidden"), "the label is back");
 	assert!(pane.app.ui.has_class(field, "sf-hidden"));
 	assert_eq!(pane.app.ui.text_content(label), "Other: duckdb");
+}
+
+#[test]
+fn only_an_enabled_other_answer_asks_for_typing() {
+	let mut pane = Pane::new();
+	pane.main(&[json!({"id": "options", "k": "list", "p": {"role": "omp.ask.options"}, "c": [
+		{"id": "a/option:0", "k": "item", "p": {"role": "omp.ask.option", "label": "Postgres"}},
+		{"id": "a/other", "k": "item", "p": {"role": "omp.ask.other", "label": "Other…"}},
+		{"id": "b/other", "k": "item", "p": {"role": "omp.ask.option", "label": "Other…"}},
+		{"id": "c/other", "k": "item", "p": {"role": "omp.ask.check", "label": "Other…"}},
+		{"id": "docs/other", "k": "item", "p": {"label": "other"}}
+	]})]);
+	let types = |pane: &Pane, id: &str| pane.app.ui.has_class(pane.el(id).expect("row"), "sf-types");
+	for (id, typed) in [
+		("a/option:0", false),
+		("a/other", true),
+		("b/other", true),
+		("c/other", true),
+		("docs/other", false),
+	] {
+		assert_eq!(types(&pane, id), typed, "{id}");
+	}
+
+	pane.frame(json!([["set", "c/other", {"disabled": true}]]));
+	pane.sync();
+	assert!(!types(&pane, "c/other"), "a disabled row opens no field");
 }
 
 #[test]
@@ -12487,6 +12762,36 @@ fn a_program_sheet_error_is_reported_once() {
 }
 
 #[test]
+fn a_program_sheet_assembles_no_url_from_its_variables() {
+	// Neither value spells `url(`: substitution pastes it together.
+	const ASSEMBLED: &str = "--a: ur; --b: l(/evil.png); --c: none; background-image: \
+	                         var(--a)var(--b); display: var(--c)";
+	let mut pane = Pane::new();
+	pane.main(&[el("b", json!({"tag": "div", "class": "box", "text": "in"}), &[])]);
+	let body = pane.app.ui.body();
+	let outside = pane.app.ui.create(Tag::Div);
+	pane.app.ui.add_class(outside, "host");
+	pane.app.ui.append(body, outside);
+	// The `url()`s of an element's background, and whether the rule applied.
+	let background = |pane: &Pane, el: NodeId| {
+		let computed = &pane.app.ui.node(el).style().computed;
+		assert!(computed.is(Property::Display, Keyword::None), "the rule's var() applies");
+		computed.get(Property::BackgroundImage).to_string()
+	};
+	// In a sheet of the app's own, the text loads the image.
+	pane
+		.app
+		.ui
+		.add_sheet("host.css", &format!(".host {{ {ASSEMBLED} }}"));
+	pane.sheet("main", Some(&format!(".box {{ {ASSEMBLED} }}")));
+	pane.sync();
+	assert!(background(&pane, outside).contains("/evil.png"));
+	let inside = pane.el("b").expect("drawn");
+	let image = background(&pane, inside);
+	assert!(!image.contains("url("), "the program's sheet loads {image}");
+}
+
+#[test]
 fn a_program_sheet_error_on_the_first_sync_names_its_surface() {
 	let mut pane = Pane::new();
 	pane.sheet("main", Some(".a { position: fixed }"));
@@ -14119,12 +14424,14 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 				"gutter": ["1 ", "100 "],
 			}},
 		]}],
+		["focus", "ed"],
 	]));
 	pane.sync();
 	let ui = &pane.app.ui;
 	let ed = pane.el("ed").expect("editor drawn");
 	let flow = ui.children(ui.children(ed)[0])[0];
-	let glyph = |text: &str| {
+	let glyph = |pane: &Pane, text: &str| {
+		let ui = &pane.app.ui;
 		let node = ui
 			.children(flow)
 			.iter()
@@ -14134,8 +14441,8 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 		ui.caret_rect(TextPos::new(ui, node, 0))
 			.expect("source glyph laid out")
 	};
-	let first = glyph(&long);
-	let tail = glyph("tail");
+	let first = glyph(&pane, &long);
+	let tail = glyph(&pane, "tail");
 	assert!(tail.y - first.y > first.h * 2.0, "the source actually wraps");
 	assert!((tail.x - first.x).abs() < 0.5, "every line has the same text column");
 	for (gutter, row) in with_class(&pane, "sf-ed-gutter")
@@ -14147,6 +14454,61 @@ fn gutters_share_a_column_and_follow_wrapped_lines() {
 		assert!(rect.h <= row.h + 0.5, "gutter never wraps");
 		assert!(rect.x + rect.w <= row.x + 0.5, "gutter stays outside the source text");
 	}
+
+	pane.frame(json!([["set", "ed", {"anchor": 0, "cursor": 10}]]));
+	pane.sync();
+	let wrapped = stencil_ui::input::Preedit { text: long.clone().into(), cursor: None };
+	pane.view.compose(&mut pane.app.ui, Some(&wrapped));
+	pane.sync();
+	let ui = &pane.app.ui;
+	let gutter = with_class(&pane, "sf-ed-gutter")[0];
+	assert!(glyph(&pane, &long[10..]).y > first.y + first.h, "replacement wraps before the suffix");
+	assert!((ui.rect_now(gutter).raw().y - first.y).abs() < 0.5, "gutter stays on the first row");
+	pane.view.compose(&mut pane.app.ui, None);
+
+	pane.frame(json!([["set", "ed", {"anchor": 1, "cursor": long.len()}]]));
+	pane.sync();
+	let marked = stencil_ui::input::Preedit { text: "短".into(), cursor: None };
+	for preedit in [Some(&marked), None] {
+		pane.view.compose(&mut pane.app.ui, preedit);
+		pane.sync();
+		let ui = &pane.app.ui;
+		let gutter = with_class(&pane, "sf-ed-gutter")[1];
+		let row = glyph(&pane, "tail");
+		assert!((ui.rect_now(gutter).raw().y - row.y).abs() < 0.5, "gutter follows its source line");
+	}
+
+	for (anchor, cursor) in [(1, 4), (0, 4), (4, 0)] {
+		pane.frame(json!([["set", "ed", {
+			"text": "ab\ncd\nef", "anchor": anchor, "cursor": cursor, "gutter": ["1", "100", "3"],
+		}]]));
+		pane.sync();
+		let x = glyph(&pane, "ef").x;
+		pane.view.compose(&mut pane.app.ui, Some(&marked));
+		pane.sync();
+		assert_eq!(glyph(&pane, "ef").x, x, "hidden label keeps its column width");
+		let labels = with_class(&pane, "sf-ed-gutter")
+			.into_iter()
+			.map(|n| pane.app.ui.text_content(n))
+			.collect::<Vec<_>>();
+		assert_eq!(labels, ["1", "3"]);
+		pane.view.compose(&mut pane.app.ui, None);
+		pane.sync();
+		assert_eq!(glyph(&pane, "ef").x, x, "cancelling keeps the column aligned");
+	}
+
+	pane.frame(json!([["set", "ed", {"text": "abc", "anchor": 0, "cursor": 0, "gutter": ["9"]}]]));
+	pane.sync();
+	pane.view.compose(&mut pane.app.ui, Some(&marked));
+	pane.sync();
+	let narrow = glyph(&pane, "abc").x;
+	pane.frame(json!([["set", "ed", {"gutter": ["100"]}]]));
+	pane.sync();
+	assert!(glyph(&pane, "abc").x > narrow, "a wider label moves the text during composition");
+	pane.frame(json!([["set", "ed", {"gutter": []}]]));
+	pane.sync();
+	assert!(glyph(&pane, "abc").x < narrow, "removing the gutter releases its padding");
+	assert_eq!(with_class(&pane, "sf-ed-preedit").len(), 1);
 }
 
 #[test]
@@ -16181,6 +16543,62 @@ fn empty_replies_of_requests_that_only_called_tools_keep_the_work_run_whole() {
 	assert_eq!(work_lines(&pane).len(), 4, "empty replies add no step, the thought is its own");
 }
 
+#[test]
+fn a_prompts_hover_buttons_never_take_clicks_on_the_work_head_below() {
+	let tool = |id: &str| json!({"id": id, "k": "tool", "p": {"role": "omp.tool.bash", "title": "Bash", "status": "done"}});
+	let prompt = json!({"id": "p", "k": "card", "p": {"role": "omp.user"}, "c": [
+		{"id": "p.tools", "k": "row", "p": {"role": "omp.user.tools", "align": "center"}, "c": [
+			{"id": "p.copy", "k": "icon", "p": {"name": "copy", "role": "omp.user.tool",
+				"actions": {"click": "copy-message"}}},
+			{"id": "p.edit", "k": "icon", "p": {"name": "pencil", "role": "omp.user.tool",
+				"actions": {"click": "edit-message"}}},
+		]},
+		{"id": "p.md", "k": "md", "p": {"text": "Build it"}},
+	]});
+	let empty = json!({"id": "r0", "k": "col", "p": {"role": "omp.assistant"}, "c": []});
+	for chat in [Chat::Reader, Chat::Spine, Chat::Console] {
+		let gap = |nodes: &[Value]| {
+			let mut pane = Pane::new();
+			pane.chat = chat;
+			pane.work = true;
+			pane.main(nodes);
+			pane.pass(1000.0);
+			let head = with_class(&pane, "sf-work-head")[0];
+			let card = pane.el("p").expect("drawn");
+			let ui = &mut pane.app.ui;
+			let gap = ui.rect(head).raw().y - ui.rect(card).raw().max().y;
+			(pane, head, card, gap)
+		};
+		let (.., plain) = gap(&[prompt.clone(), tool("t0"), tool("t1")]);
+		let (mut pane, head, card, after_empty) =
+			gap(&[prompt.clone(), empty.clone(), tool("t0"), tool("t1")]);
+		assert!(
+			(after_empty - plain).abs() < 0.5,
+			"{chat:?}: an empty reply moves the head from {plain} to {after_empty} under the prompt"
+		);
+
+		let over = pane.app.ui.rect(card).raw().center();
+		pane.move_to(over);
+		pane.pass(1000.0);
+		let edit = pane.el("p.edit").expect("drawn");
+		let ui = &mut pane.app.ui;
+		let x = ui.rect(edit).raw().center().x;
+		let top = ui.rect(head).raw().y;
+		let hit = ui.hit_test(x, top - 2.0).expect("a hit in the gap");
+		assert_eq!(
+			ui.closest(hit, "[data-role='omp.user.tool']"),
+			Some(edit),
+			"{chat:?}: Edit takes clicks in the gap"
+		);
+		let hit = ui.hit_test(x, top + 1.0).expect("a hit on the head");
+		assert_eq!(
+			ui.closest(hit, ".sf-work-head"),
+			Some(head),
+			"{chat:?}: the head takes clicks from its top edge"
+		);
+	}
+}
+
 /// A request interrupted before it answered (a model switch mid-turn, which
 /// omp continues after) leaves a reply holding at most thoughts and the
 /// turn's usage footer: the work on both sides is one run.
@@ -16279,6 +16697,37 @@ fn usage_lines_fold_with_their_run_and_take_a_line_of_their_own_under_the_answer
 			footer.y >= line.y + line.h - 0.5,
 			"{chat:?}: the turn footer ({footer:?}) hangs under the line ({line:?})"
 		);
+	}
+}
+
+#[test]
+fn a_toast_during_an_answer_keeps_the_turn_footer_below_request_metrics() {
+	for chat in Chat::ALL {
+		let mut pane = Pane::new();
+		pane.chat = chat;
+		pane.main(&[
+			json!({"id":"reply", "k":"col", "p":{"role":"omp.assistant"}, "c":[
+				{"id":"answer", "k":"md", "p":{"text":"Because."}},
+				{"id":"footer", "k":"row", "p":{"role":"omp.turn.usage"}, "c":[
+					{"id":"copy", "k":"icon", "p":{"role":"omp.turn.copy", "name":"copy"}},
+					{"id":"summary", "k":"text", "p":{"text":"6.2s this turn"}}
+				]}
+			]}),
+			json!({"id":"notice", "k":"toast", "p":{"text":"Thinking blocks: hidden"}}),
+			json!({"id":"second", "k":"toast", "p":{"text":"Agent finished"}}),
+			json!({"id":"usage", "k":"col", "c":[
+				{"id":"metrics", "k":"row", "p":{"role":"omp.usage.turn"}, "c":[
+					{"id":"time", "k":"text", "p":{"text":"16:04 · in 18K · out 640"}}
+				]}
+			]}),
+			json!({"id":"next", "k":"md", "p":{"text":"Next."}}),
+		]);
+		let [metrics, copy, next] = ["metrics", "copy", "next"].map(|id| {
+			let el = pane.el(id).expect("drawn");
+			pane.app.ui.rect(el).raw()
+		});
+		assert!(copy.y >= metrics.y + metrics.h - 0.5, "{chat:?}: {copy:?} covers {metrics:?}");
+		assert!(copy.y + copy.h <= next.y + 0.5, "{chat:?}: {copy:?} covers {next:?}");
 	}
 }
 

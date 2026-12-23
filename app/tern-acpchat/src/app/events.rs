@@ -75,6 +75,10 @@ impl App {
 			self.screen.dirty = true;
 			self.event(ui, event);
 		}
+		if let Some(status) = self.agent.quota.agy.take() {
+			self.read_quota(&status);
+			self.screen.dirty = true;
+		}
 		if let Some((parent, observer)) = &self.session.observer {
 			for update in observer.updates() {
 				self.transcript.observe(&parent.0, update, now_ms());
@@ -204,13 +208,14 @@ impl App {
 					.as_ref()
 					.is_some_and(|old| *old != status)
 				{
-					self.transcript.session.limits = transcript::Limits::default();
-					self.agent.quota.limits = None;
+					self.drop_quota();
 				}
 				self.sign_in.account = Some(status);
 			},
 			Event::QuotaStatus(status) => {
-				self.agent.quota.limits = Some(transcript::Limits::from_quota(&status));
+				if self.agent.quota.supported {
+					self.read_quota(&status);
+				}
 			},
 			Event::Subagent { session_id, update } => {
 				let owner = owner(&session_id, self.session.id.as_ref(), self.session.opening.as_ref());
@@ -441,6 +446,7 @@ impl App {
 		self.prompts.turn = None;
 		self.status.settled = Some(settled);
 		ui.raw(osc::IDLE);
+		self.refresh_agy(false);
 		self.drain_queue(ui);
 	}
 

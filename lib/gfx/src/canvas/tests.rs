@@ -227,6 +227,101 @@ fn frame(renderer: &mut Renderer, gpu: &Gpu, scene: &Scene) -> crate::FrameTimin
 	renderer.frame_timings()
 }
 
+/// A pane under rounded clips draws the same pixels split into a plain copy
+/// and clipped strips as in one clipped quad, at whole and fractional places
+/// and scales, with soft and hard edges.
+#[test]
+fn a_rounded_pane_split_around_its_corners_draws_the_same_pixels() {
+	use crate::plan::WHOLE_RASTERS;
+
+	let gpu = test_gpu::device().unwrap();
+	let mut pane = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+	fill(&mut pane, Rect::new(0.0, 0.0, 400.0, 420.0), Rgba::new(0.07, 0.09, 0.12, 0.8));
+	for i in 0..42 {
+		let (x, y) = (7.3 * i as f32, 10.0 * i as f32);
+		fill(&mut pane, Rect::new(x, y, 93.5, 6.4), Rgba::new(0.9, 0.02 * i as f32, 0.3, 0.7));
+	}
+	let id = FragmentId::next();
+	let pane = Arc::new(Fragment {
+		id,
+		version: 1,
+		size: Size::new(400.0, 420.0),
+		origin: Vec2::ZERO,
+		scene: pane,
+	});
+	let radii = Radii {
+		tl:       Vec2::splat(14.0),
+		tr:       Vec2::ZERO,
+		br:       Vec2::splat(9.5),
+		bl:       Vec2::splat(22.0),
+		exponent: 2.0,
+	};
+	let places = [(1.0, 24.0), (1.5, 24.0), (1.5, 21.7), (2.0, 24.25), (1.25, 24.0)];
+	for (scale, at) in places {
+		let px = (460.0 * scale) as usize;
+		for (clips, antialias) in [(1, true), (2, true), (1, false), (2, false)] {
+			let mut scene = Scene::new(stencil_color::Rgba8::TRANSPARENT);
+			fill(&mut scene, Rect::new(0.0, 0.0, 460.0, 300.0), Rgba::new(0.4, 0.2, 0.1, 1.0));
+			let place = Rect::new(at, at, 400.0, 420.0);
+			let mut edges = vec![place];
+			if clips == 2 {
+				let outer = Rect::new(at - 6.0, at + 11.5, 380.0, 460.0);
+				scene.push_clip(outer, Radii::all(31.0));
+				edges.push(outer);
+			}
+			scene.push_clip(place, radii);
+			scene.fragment(place, &pane);
+			for _ in 0..clips {
+				scene.pop_clip();
+			}
+			let image = |whole: bool| {
+				WHOLE_RASTERS.set(whole);
+				let mut renderer = Renderer::new(&gpu);
+				renderer.set_options(&gpu, &RenderOptions { antialias, msaa: 1, ..Default::default() });
+				renderer.publish_fragment(&pane);
+				let side = px as u32;
+				let image = renderer.render_to_image(
+					&gpu,
+					&scene,
+					&mut NoGlyphs,
+					side,
+					side,
+					scale,
+					Rgba::BLACK,
+				);
+				let draws = renderer.frame_timings().draws;
+				WHOLE_RASTERS.set(false);
+				(image.pixels, draws)
+			};
+			let ((split, more), (whole, fewer)) = (image(false), image(true));
+			assert!(more > fewer, "the pane was split at {at} x{scale}: {more} draws, {fewer} whole");
+			// A hard edge through a pixel's center falls to either side of it,
+			// as each quad's interpolation rounds.
+			let split_by_edge = |i: usize| {
+				let (x, y) = ((i % px) as f32 + 0.5, (i / px) as f32 + 0.5);
+				let through = |edge: f32, center: f32| (edge * scale - center).abs() < 0.01;
+				!antialias
+					&& edges.iter().any(|r| {
+						through(r.x, x)
+							|| through(r.right(), x)
+							|| through(r.y, y)
+							|| through(r.bottom(), y)
+					})
+			};
+			// Texture coordinates interpolated over another quad round apart.
+			let off = split
+				.iter()
+				.zip(&whole)
+				.enumerate()
+				.filter(|&(i, (a, b))| {
+					a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 1) && !split_by_edge(i)
+				})
+				.count();
+			assert_eq!(off, 0, "at {at} x{scale} under {clips} clips, antialias {antialias}");
+		}
+	}
+}
+
 /// Eight 128 px tiles in a row, each with a fill and a ring (alternating
 /// pipelines, so every shape is a draw of its own): a change in one tile
 /// issues only that tile's two draws.

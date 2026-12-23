@@ -231,7 +231,7 @@ fn paint(doc: &mut Document, root: NodeId, previous: Option<&Face>, face: &Face)
 			if let Face::Run(r) = face {
 				<span class="wg-run" class:snap={r.snap || first_run} class:idle={!r.live}
 					class:ok={r.tone == Some("ok")} class:bad={r.tone == Some("bad")}>
-					<StatusDot props={StatusDot::new(if r.live { DotState::Live } else { DotState::Idle }).title("Running")}
+					<StatusDot props={StatusDot::new(if r.live { DotState::Live } else { DotState::Idle }).title(&tr!("widgets.cards_run.running"))}
 						aria-hidden={if r.live { "false" } else { "true" }}/>
 					<span class="wg-say">{r.line.text.as_str()}</span>
 				</span>

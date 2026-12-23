@@ -788,6 +788,139 @@ html.tn-phone .tn-pane.agent .tv.touch .tv-step {
 	}
 }
 
+/* ---------- command blocks (Options::command_blocks, commands.rs): a
+   hairline across the pane above each prompt divides the shell's commands,
+   nothing else drawn at rest. Under the pointer a block shows its toolbar at
+   the right end of its prompt's row, as a lens block does (.sf-block-bar):
+   the floating chip's small glass, 18px or the row's height if that is less
+   (the pane's top would cut it), its controls a pixel in. With the prompt
+   above the view it stays in the view's top row (--tv-cmd-row). */
+.tv-cmds {
+	position: absolute;
+	left: calc(-1 * var(--tv-px, 0px));
+	right: 0;
+	top: 0;
+	overflow: hidden;
+	pointer-events: none;
+	.tv.covered & {
+		visibility: hidden;
+	}
+}
+.tv-cmd {
+	position: absolute;
+	left: 0;
+	right: 0;
+	pointer-events: auto;
+	box-shadow: inset 0 1px 0 var(--l1);
+	&.first {
+		box-shadow: none;
+	}
+	&.gone {
+		display: none;
+	}
+	/* a finger finds no hover: the line alone */
+	.tv.touch & {
+		pointer-events: none;
+	}
+}
+.tv-cmd-bar {
+	position: absolute;
+	right: var(--tv-px, 0px);
+	--tv-cmd-h: min(18px, var(--tv-lh, 17px));
+	top: calc(var(--tv-cmd-row, 0px) + (var(--tv-lh, 17px) - var(--tv-cmd-h)) / 2);
+	display: flex;
+	align-items: center;
+	gap: 3px;
+	height: var(--tv-cmd-h);
+	padding: 0 1px;
+	border-radius: 7px;
+	font: 500 12px/1 var(--sans);
+	letter-spacing: -0.003em;
+	font-variant-numeric: tabular-nums;
+	color: var(--t3);
+	white-space: nowrap;
+	cursor: default;
+	user-select: none;
+	-webkit-user-select: none;
+	background: var(--pop-fill);
+	/* hidden, its glass is unformed: it forms as the bar arrives */
+	backdrop-filter: none;
+	box-shadow: var(--tv-chip-shadow);
+	-stencil-backdrop-sense: auto;
+	--t1: var(--glass-t1);
+	--t2: var(--glass-t2);
+	--t3: var(--glass-t3);
+	--t4: var(--glass-t4);
+	--l1: var(--glass-l1);
+	--l2: var(--glass-l2);
+	opacity: 0;
+	transition:
+		opacity 0.09s var(--ease),
+		backdrop-filter 0.09s var(--ease);
+	&:-stencil-backdrop-dark {
+		color-scheme: dark;
+	}
+	:where([data-theme='dark']) &:-stencil-backdrop-light {
+		color-scheme: light;
+	}
+	.tv-cmd:hover > &,
+	&:focus-within {
+		opacity: 1;
+		backdrop-filter: var(--pop-filter);
+		transition:
+			opacity 0.18s var(--out),
+			backdrop-filter 0.18s var(--out);
+	}
+	/* no command ran at this prompt */
+	.tv-cmd.bare > & {
+		display: none;
+	}
+}
+.tv-cmd-meta {
+	padding: 0 4px 0 6px;
+	&.failed {
+		color: var(--bad-ink);
+	}
+	&.gone {
+		display: none;
+	}
+}
+/* answers on the press: in at once, out over .15s */
+.tv-cmd-btn {
+	display: grid;
+	place-items: center;
+	width: 16px;
+	height: calc(var(--tv-cmd-h) - 2px);
+	border-radius: 5px;
+	color: var(--t3);
+	transition:
+		background 0.15s var(--ease),
+		color 0.15s var(--ease);
+	&.gone {
+		display: none;
+	}
+	&:hover {
+		background: var(--fill-2);
+		color: var(--t1);
+		transition:
+			background 0s,
+			color 0s;
+	}
+	&:active {
+		background: var(--fill-3);
+	}
+	&:focus-visible {
+		outline: none;
+		box-shadow:
+			0 0 0 1px var(--accent),
+			0 0 0 3px var(--accent-border);
+	}
+	.ico {
+		width: 12px;
+		height: 12px;
+	}
+}
+
 /* the prompt stepper: previous · next · back to live, three 44px segments
    on a glass capsule bottom right, away from the live end only. It rises
    6px and fades in, and fades out at half the time. */

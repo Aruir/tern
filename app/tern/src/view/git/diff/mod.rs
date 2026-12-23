@@ -49,14 +49,14 @@ use stencil_git::{
 };
 use stencil_i18n::tr;
 use stencil_math::Vec2;
-use stencil_ui::{Document, EventKind, NodeId, ScrollBehavior, ScrollPhase, ui};
+use stencil_ui::{Document, EventKind, Key, Modifiers, NodeId, ScrollBehavior, ScrollPhase, ui};
 
 pub use self::{
 	body::{
 		Land, Step, cursor_hunk, decided, expand_context, land, landing, move_cursor,
 		toggle_all_context,
 	},
-	comments::comment,
+	comments::{comment, target},
 	head::{cycle_whitespace, hunk, step_file},
 	sheets::{files_sheet, view_sheet},
 	snippet::DiffSnippet,
@@ -206,6 +206,12 @@ pub fn mount(app: &mut Tern, id: u64) {
 	ui.on(scroll, EventKind::PointerDown, move |doc, ev| body::press(doc, id, ev));
 	ui.on(scroll, EventKind::PointerMove, move |doc, ev| body::drag(doc, id, ev));
 	ui.on(scroll, EventKind::PointerUp, move |doc, ev| body::release(doc, id, ev));
+	ui.on(scroll, EventKind::KeyDown, move |doc, ev| {
+		// A focused button among the rows takes its own Enter.
+		if ev.target == ev.current && ev.key == Some(Key::Enter) && ev.mods == Modifiers::default() {
+			crate::view::defer(doc, move |app| body::enter(app, id));
+		}
+	});
 	ui.on(mini, EventKind::PointerDown, move |doc, ev| minimap::press(doc, id, mini, ev));
 	ui.on(mini, EventKind::PointerMove, move |doc, ev| minimap::drag(doc, id, mini, ev));
 	ui.on(mini, EventKind::PointerUp, move |doc, _| minimap::release(doc, id, mini));
@@ -536,8 +542,14 @@ fn snippet_of(
 		_ => None,
 	};
 	Some(DiffSnippet {
-		file: FileRef { host: hosts::host_of(id), path: repo.root.join(&request.path) },
-		old: request.old_path.as_ref().map(|old| repo.root.join(old)),
+		file: FileRef {
+			host: hosts::host_of(id),
+			path: stencil_files::proto::join(&repo.root, request.path.as_bytes()),
+		},
+		old: request
+			.old_path
+			.as_ref()
+			.map(|old| stencil_files::proto::join(&repo.root, old.as_bytes())),
 		scope: snippet::scope_label(&request.scope, subject),
 		runs,
 	})

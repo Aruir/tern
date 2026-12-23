@@ -695,6 +695,10 @@ pub enum Reply {
 		/// Why there is no clip.
 		error: Option<String>,
 	},
+	/// Who else views the window's sessions, for one that said
+	/// [`Request::FollowViewers`] ([`VIEWERS_LEVEL`]): once someone does,
+	/// then at each change.
+	Viewers(Viewers),
 	/// Pane `pane`'s program asks this viewer, which hosts its call `call`,
 	/// to act on the call's media ([`LIVE_AUDIO_LEVEL`]; only to a client
 	/// that said [`Request::LiveAudio`]): answer with

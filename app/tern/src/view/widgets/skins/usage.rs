@@ -50,9 +50,10 @@ const MOST: usize = 3;
 /// [`STYLES`]).
 pub fn face(cx: &Cx<'_>, provider: &str, style: &str) -> Face {
 	let generic = super::super::face::usage(cx, provider, Style::Text);
-	let report = cx.app.widgets.feeds.usage.as_ref();
-	let (Some(p), Face::Meter(meter, _)) = (report.and_then(|r| r.provider(provider)), &generic)
-	else {
+	let Some((p, _)) = cx.app.widgets.feeds.provider(provider) else {
+		return generic;
+	};
+	let Face::Meter(meter, _) = &generic else {
 		return generic;
 	};
 	let (title, level, tone) = (meter.title.clone(), meter.level, meter.tone.clone());

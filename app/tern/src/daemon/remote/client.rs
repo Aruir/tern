@@ -1869,9 +1869,10 @@ impl Link {
 						return None;
 					}
 					let state = shared.upgrade()?;
-					if let Some(layout) = welcome.layout {
-						state.push(Update::Layout { json: layout, revision: 0 });
-					}
+					// None kept is told too: the window's next edit goes over
+					// none, not over a revision this daemon no longer has.
+					let layout = welcome.layout.unwrap_or_else(|| String::from("{}"));
+					state.push(Update::Layout { json: layout, revision: 0 });
 					if state.focused() {
 						state.claim_sizes();
 					}

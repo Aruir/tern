@@ -56,6 +56,26 @@ impl AttentionState {
 		}
 	}
 
+	/// Its name to scripts, one of those `tern agents` and
+	/// `cx.agents:list()` give an agent: a program that finished or failed is
+	/// idle again.
+	pub const fn agent_state(self) -> &'static str {
+		match self {
+			Self::Working => "working",
+			Self::Waiting => "waiting_input",
+			Self::Idle | Self::Finished | Self::Failed => "idle",
+		}
+	}
+
+	/// How the work of a program idle again ended, when it said so.
+	pub const fn outcome(self) -> Option<&'static str> {
+		match self {
+			Self::Finished => Some("done"),
+			Self::Failed => Some("error"),
+			Self::Idle | Self::Working | Self::Waiting => None,
+		}
+	}
+
 	/// The state a notification from the program of `screen` puts it in:
 	/// waiting, unless the program reports its status, which then says when
 	/// it waits or finished (its notices only repeat it).
@@ -270,6 +290,27 @@ pub struct Prompt {
 	pub scopes:  bool,
 	/// How to deliver an answer into the program's TSP surface.
 	pub action:  PromptAction,
+}
+
+impl Prompt {
+	/// Whether `other` asks the same: the answers it recorded and what it
+	/// says beside the question may differ.
+	pub fn asks_same(&self, other: &Self) -> bool {
+		self.text == other.text
+			&& self.options == other.options
+			&& match (&self.action, &other.action) {
+				(
+					PromptAction::Questions { surface, node_id, item_id, .. },
+					PromptAction::Questions {
+						surface: other_surface,
+						node_id: other_node,
+						item_id: other_item,
+						..
+					},
+				) => (surface, node_id, item_id) == (other_surface, other_node, other_item),
+				(action, other) => action == other,
+			}
+	}
 }
 
 /// An answer to a [`Prompt`] given outside its own buttons: on a

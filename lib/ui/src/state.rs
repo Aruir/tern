@@ -109,8 +109,9 @@ enum SiteName {
 
 impl SiteKey {
 	/// The source location calling this, or calling the `#[track_caller]`
-	/// function this is called from ([`Document::debounce`],
-	/// [`Document::hold_keyed`]).
+	/// function this is called from ([`Document::hold_keyed`]). Shipped
+	/// builds redact locations (`-Zlocation-detail=none`), which makes them
+	/// all equal: where two sites could meet on one node, use [`Self::of`].
 	#[track_caller]
 	pub fn caller() -> Self {
 		Self(SiteName::Caller(std::panic::Location::caller()))
@@ -267,7 +268,8 @@ impl Document {
 
 	/// Keeps an acquired resource while this call site's key is unchanged
 	/// on `node`: the source location calling it names the resource
-	/// ([`SiteKey::caller`]), so no marker type is needed. The old resource
+	/// ([`SiteKey::caller`]), so no marker type is needed unless another call
+	/// holds the same key and resource types on `node`. The old resource
 	/// drops before acquiring its replacement; removal drops the last one.
 	/// Returns the resource and whether it was just acquired.
 	#[track_caller]

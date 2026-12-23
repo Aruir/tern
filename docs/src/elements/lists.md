@@ -424,7 +424,7 @@ local state is kept per node), `tone` and the flex props.
 | `id` | `string` | required | What the `action` event sends as `act` |
 | `label` | `string` | from `id` | The row's text |
 | `icon` | `string` | none | A leading icon |
-| `keys` | `string` \| `{ string }` | none | Shortcut keys, drawn as keycap glyphs at the right (`{"cmd","shift","C"}` → ⌘⇧C). Only shown: your program binds them |
+| `keys` | `string` \| `{ string }` | none | Shortcut keys, drawn at the right and named as in [`kbd`](data.md#kbd) (`{"cmd","shift","C"}` → `⌘⇧C`, `Ctrl` `⇧` `C` on PCs). Only shown: your program binds them |
 | `detail` | `string` | none | A second line under the label; the row draws as a rich row (icon in a tile) |
 | `checked` | `boolean` | none | Makes the row a check row (`menuitemcheckbox`) showing a check while `true` |
 | `radio` | `string` | none | Makes the row a radio row of this group (`menuitemradio`): a dot while `checked`; choosing it turns the group's others off |

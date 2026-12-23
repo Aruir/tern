@@ -928,6 +928,14 @@
 	.mfig.source > .mfig-src {
 		display: block;
 	}
+	/* code, not prose: every host's fences, diff lines and figure sources take the text thickening
+	   (--tv-thicken); inline code and heads keep the plain face */
+	.code pre,
+	.md-dl,
+	.mfig-src,
+	.mmd-fallback {
+		-stencil-font-thicken: var(--tv-thicken, none);
+	}
 	/* a drawing or picture the host shows large on a click (Hooks::on_open,
 	   Hooks::on_zoom, Hooks::on_image_zoom) */
 	.mfig-zoom,

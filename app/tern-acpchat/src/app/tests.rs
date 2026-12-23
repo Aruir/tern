@@ -38,6 +38,8 @@ use crate::{
 	view::dock::{self, Delivery, Dock},
 };
 
+mod news;
+
 /// `name` with modifiers (`"ctrl+r"`, `"shift+tab"`, a typed `"?"`).
 fn chord(chord: &str) -> tern_sdk::Key {
 	let mut key = tern_sdk::Key::default();
@@ -722,6 +724,7 @@ impl Chat {
 			mcp_servers: Vec::new(),
 			add_dirs: Vec::new(),
 			show_thinking: false,
+			whats_new: false,
 			host_tools: false,
 			state_dir: dir.join("state"),
 			forward: crate::Forward::default(),
@@ -1239,6 +1242,70 @@ fn a_malformed_resume_at_startup_falls_back_to_a_new_session() {
 	assert_eq!(chat.wire(3)[2]["params"]["sessionId"], "fresh");
 }
 
+/// Starts reopening an `OpenCode` session from a different pane directory.
+fn restore_open_code(folder: &str, capabilities: Value) -> (Chat, PathBuf, PathBuf) {
+	let mut chat = Chat::with(json!({
+		"protocolVersion": 1,
+		"agentInfo": {"name": "OpenCode", "version": "2.6.6"},
+		"agentCapabilities": capabilities,
+	}));
+	let saved = chat.app.launch.cwd.clone();
+	let pane = saved.join(folder);
+	chat.app.session.id = None;
+	chat.app.launch.cwd.clone_from(&pane);
+	chat.app.launch.start = crate::Start::Resume("saved".into());
+	chat.app.open_start();
+	(chat, saved, pane)
+}
+
+/// The structured refusal `OpenCode` returns with its session's directory.
+fn cwd_mismatch(cwd: &Path, directory: &Path) -> RpcError {
+	RpcError {
+		code:    RpcError::INVALID_PARAMS,
+		message: format!("Invalid params: session saved does not belong to cwd: {}", cwd.display()),
+		data:    Some(json!({"sessionId": "saved", "cwd": cwd, "directory": directory})),
+	}
+}
+
+#[test]
+fn opencode_startup_reopens_the_saved_session_in_its_own_directory() {
+	for (method, load, folder) in
+		[("session/load", true, "Документы"), ("session/resume", false, "node_modules")]
+	{
+		let (mut chat, saved, pane) = restore_open_code(
+			folder,
+			json!({"loadSession": load, "sessionCapabilities": {"resume": {}}}),
+		);
+		let reopening = |p: &Pending| matches!(p, Pending::Load(_) | Pending::Resume(_));
+		chat.reply(reopening, Err(cwd_mismatch(&pane, &saved)));
+		let sent = chat.wire(2);
+		assert_eq!(sent[0]["method"], method);
+		assert_eq!(sent[0]["params"]["cwd"], json!(pane));
+		assert_eq!(sent[1]["method"], method);
+		assert_eq!(sent[1]["params"]["sessionId"], "saved");
+		assert_eq!(sent[1]["params"]["cwd"], json!(saved));
+		assert_eq!(chat.app.launch.cwd, pane);
+		chat.reply(reopening, Ok(json!({})));
+		assert_eq!(chat.app.launch.cwd, saved);
+		chat.submit("continue", Delivery::Interrupt);
+		assert_eq!(chat.wire(3)[2]["params"]["sessionId"], "saved");
+	}
+}
+
+#[test]
+fn opencode_startup_does_not_follow_a_second_directory_refusal() {
+	let (mut chat, saved, pane) = restore_open_code("elsewhere", json!({"loadSession": true}));
+	let load = |p: &Pending| matches!(p, Pending::Load(_));
+	chat.reply(load, Err(cwd_mismatch(&pane, &saved)));
+	chat.reply(load, Err(cwd_mismatch(&saved, &pane)));
+	let sent = chat.wire(3);
+	assert_eq!(sent[2]["method"], "session/new");
+	assert_eq!(sent[2]["params"]["cwd"], json!(pane));
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "fresh"})));
+	chat.submit("continue", Delivery::Interrupt);
+	assert_eq!(chat.wire(4)[3]["params"]["sessionId"], "fresh");
+}
+
 #[test]
 fn a_superseded_load_cannot_steal_the_next_prompt_or_undo_a_newer_replay() {
 	for cancelled in [false, true] {
@@ -1509,4 +1576,116 @@ fn composer_placeholder_uses_session_title_once_named() {
 		serde_json::to_value(placeholder(None, "Antigravity")).unwrap(),
 		json!("Ask Antigravity — / commands · @ files")
 	);
+}
+
+#[test]
+fn quota_switch_discards_the_pending_answer_and_never_renames_a_reading() {
+	let mut chat = Chat::opened(json!({"protocolVersion":1,"agentCapabilities":{"quota":{}}}));
+	let auth = |email: &str| {
+		Event::AuthStatus(
+			serde_json::from_value(json!({"kind":"account","label":"Plan","account":{"email":email}}))
+				.unwrap(),
+		)
+	};
+	chat.app.event(&mut chat.ui, auth("sun@example.org"));
+	let pushed = || Event::QuotaStatus(QuotaStatus::parse(&quota_snapshot(10, 20)).unwrap());
+	chat.app.event(&mut chat.ui, pushed());
+	assert_eq!(
+		chat
+			.app
+			.agent
+			.quota
+			.snapshot
+			.as_ref()
+			.unwrap()
+			.account
+			.as_deref(),
+		Some("sun@example.org")
+	);
+	chat.app.event(&mut chat.ui, auth("moon@example.org"));
+	assert!(chat.app.agent.quota.snapshot.is_none());
+	assert!(
+		!chat
+			.app
+			.requests
+			.in_flight(|p| matches!(p, Pending::QuotaStatus))
+	);
+	chat.app.event(&mut chat.ui, pushed());
+	assert_eq!(
+		chat
+			.app
+			.agent
+			.quota
+			.snapshot
+			.as_ref()
+			.unwrap()
+			.account
+			.as_deref(),
+		Some("moon@example.org")
+	);
+}
+
+#[test]
+fn signing_out_drops_the_accounts_limits_without_an_auth_push() {
+	let mut chat = Chat::opened(json!({"protocolVersion":1,"agentCapabilities":{"quota":{}}}));
+	let auth = |status: Value| Event::AuthStatus(serde_json::from_value(status).unwrap());
+	let account = json!({"kind":"account","label":"Plan","account":{"email":"sun@example.org"}});
+	chat.app.event(&mut chat.ui, auth(account));
+	let pushed = QuotaStatus::parse(&quota_snapshot(10, 20)).unwrap();
+	chat.app.event(&mut chat.ui, Event::QuotaStatus(pushed));
+	assert!(chat.app.agent.quota.snapshot.is_some());
+
+	let sign_out = |chat: &mut Chat| {
+		let request = Request {
+			what:   Pending::Logout,
+			method: acp::AGENT_METHOD_NAMES.logout,
+			params: Value::Null,
+		};
+		chat.app.answer(&mut chat.ui, request, Ok(json!({})));
+	};
+	sign_out(&mut chat);
+	assert!(chat.app.agent.quota.snapshot.is_none());
+	assert!(chat.limit_facts().is_empty());
+	assert!(chat.app.sign_in.account.is_none(), "the next reading is not this account's");
+	assert!(
+		!chat
+			.app
+			.requests
+			.in_flight(|p| matches!(p, Pending::QuotaStatus))
+	);
+
+	// What an agent that does report it says stays.
+	let out = json!({"kind":"none","label":"Not logged in"});
+	chat.app.event(&mut chat.ui, auth(out));
+	sign_out(&mut chat);
+	assert!(chat.app.sign_in.account.is_some());
+}
+
+#[test]
+fn an_agent_without_quota_cannot_publish_unsolicited_limits() {
+	let mut chat = Chat::opened(json!({"protocolVersion":1}));
+	chat.app.event(
+		&mut chat.ui,
+		Event::QuotaStatus(QuotaStatus::parse(&quota_snapshot(10, 20)).unwrap()),
+	);
+	assert!(chat.app.agent.quota.snapshot.is_none());
+}
+
+#[test]
+fn agy_quota_never_runs_the_command_for_old_clients_or_when_acp_can_answer() {
+	for (version, capabilities) in
+		[("1.6.0", json!({})), ("1.6.1", json!({"quota":{}})), ("1.6.1-preview", json!({}))]
+	{
+		let mut chat = Chat::opened(
+			json!({"protocolVersion":1,"agentInfo":{"name":"agy","version":version},"agentCapabilities":capabilities}),
+		);
+		chat.app.agent.spec = Some(stencil_acp::launch::Spec {
+			program: "missing-agent".into(),
+			args:    vec![],
+			env:     vec![],
+		});
+		chat.app.refresh_agy(true);
+		assert!(!chat.app.agent.quota.agy.running());
+	}
+	assert!(crate::agy::quota::supports("1.6.1"));
 }

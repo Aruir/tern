@@ -1325,7 +1325,7 @@ fn localize(doc: &mut Document, root: NodeId) {
 	}
 	if let Some(search) = search {
 		let label = stencil_i18n::tr!("prefs.search");
-		doc.set_attr(search.input, "title", format!("{label}  ⌘F"));
+		doc.set_attr(search.input, "title", format!("{label}  {}", super::primary_chord("F")));
 		doc.set_attr(search.input, "placeholder", label.clone());
 		doc.set_attr(search.input, "aria-label", label);
 		if let Some(clear) = search.clear {
@@ -2696,7 +2696,10 @@ fn show_matches(doc: &mut Document, root: NodeId) {
 
 /// The query's words, lowercased.
 fn terms(query: &str) -> Vec<String> {
-	query.split_whitespace().map(str::to_lowercase).collect()
+	query
+		.split_whitespace()
+		.map(stencil_i18n::search_key)
+		.collect()
 }
 
 /// Whether `text` contains every term.
@@ -2927,7 +2930,7 @@ pub fn section(doc: &mut Document, prefs: Prefs, title: &str) -> NodeId {
 	let mut heading = NodeId::default();
 	let mut rows = NodeId::default();
 	ui!(patch doc, root =>
-		<section class="pf-sec" data-q={title.to_lowercase()}>
+		<section class="pf-sec" data-q={stencil_i18n::search_key(title)}>
 			<h2 ref={&mut heading} class="pf-sec-t"/>
 			<div ref={&mut rows} class="pf-rows"/>
 		</section>
@@ -2943,7 +2946,15 @@ pub fn section(doc: &mut Document, prefs: Prefs, title: &str) -> NodeId {
 /// the rest a footnote under its group, and a tap anywhere on a row
 /// holding a switch flips it.
 pub fn row(doc: &mut Document, prefs: Prefs, sec: NodeId, label: &str, hint: &str) -> NodeId {
-	searched_row(doc, prefs, sec, label, hint, format!("{label} {hint}").to_lowercase(), &[])
+	searched_row(
+		doc,
+		prefs,
+		sec,
+		label,
+		hint,
+		stencil_i18n::search_key(&format!("{label} {hint}")),
+		&[],
+	)
 }
 
 /// A [`row`] whose search text is `q` (lowercase) and which carries
@@ -3851,7 +3862,7 @@ pub fn switch_with_note<M: PrefsModel>(
 	sec: NodeId,
 	label: &str,
 	hint: &str,
-	note: Option<fn(bool) -> &'static str>,
+	note: Option<fn(bool) -> Cow<'static, str>>,
 	get: Get<M::Settings, bool>,
 	set: Set<M::Settings, bool>,
 ) -> NodeId {
@@ -3859,8 +3870,8 @@ pub fn switch_with_note<M: PrefsModel>(
 	let place = model.place(doc, ctl, &|s| set(s, !get(s)));
 	let on = get(model.settings(place));
 	let note = note.and_then(|text| {
-		let q = format!("{label} {hint}").to_lowercase();
-		footnote(doc, sec, label, &q, text(on)).map(|node| (node, text))
+		let q = stencil_i18n::search_key(&format!("{label} {hint}"));
+		footnote(doc, sec, label, &q, &text(on)).map(|node| (node, text))
 	});
 	doc.mount_component::<crate::Switch>(
 		ctl,
@@ -3874,7 +3885,7 @@ pub fn switch_with_note<M: PrefsModel>(
 			set(cell.borrow_mut().settings(place), next);
 		}
 		if let Some((node, text)) = note {
-			doc.set_text(node, text(next));
+			doc.set_text(node, &text(next));
 		}
 		save_with::<M>(doc, Prefs { root }, place);
 	});
@@ -4491,7 +4502,7 @@ fn suggestions(doc: &mut Document, root: NodeId, value: &str) {
 					<span ref={&mut text}/>
 				</button>
 			);
-			let label = family.as_ref().map_or(s.as_str(), |f| f.name.as_str());
+			let label = family.as_ref().map_or(s.as_str(), FamilyInfo::display_name);
 			doc.set_text(text, label);
 			if let Some(family) = family.as_ref().filter(|f| !f.symbol) {
 				super::font::set_family(doc, text, &family.name);
@@ -4514,7 +4525,7 @@ fn suggestions(doc: &mut Document, root: NodeId, value: &str) {
 			doc.set_attr(row, "aria-selected", on.to_string());
 			let children = doc.children(row).to_vec();
 			if let Some(&text) = children.first() {
-				let label = family.as_ref().map_or(s.as_str(), |f| f.name.as_str());
+				let label = family.as_ref().map_or(s.as_str(), FamilyInfo::display_name);
 				doc.set_text(text, label);
 				if let Some(family) = family.as_ref().filter(|f| !f.symbol) {
 					super::font::set_family(doc, text, &family.name);
@@ -5004,7 +5015,7 @@ fn key_search(label: &str, hint: &str, words: &str, chords: &[&[&str]]) -> Strin
 		q.push(' ');
 		q.push_str(words);
 	}
-	q.to_lowercase()
+	stencil_i18n::search_key(&q)
 }
 
 /// The aria-label of a [`keys`] row's recorder `add_btn`, by which
@@ -5292,7 +5303,7 @@ mod tests {
 		for (title, rows) in sections {
 			let sec = doc.create(Tag::Section);
 			doc.add_class(sec, "pf-sec");
-			doc.set_attr(sec, "data-q", title.to_lowercase());
+			doc.set_attr(sec, "data-q", stencil_i18n::search_key(title));
 			let list = doc.create(Tag::Div);
 			doc.add_class(list, "pf-rows");
 			doc.append(sec, list);
@@ -5300,7 +5311,7 @@ mod tests {
 			for text in *rows {
 				let row = doc.create(Tag::Div);
 				doc.add_class(row, "pf-row");
-				doc.set_attr(row, "data-q", text.to_lowercase());
+				doc.set_attr(row, "data-q", stencil_i18n::search_key(text));
 				doc.append(list, row);
 			}
 			// Non-row content (a gallery) only survives a section match.
@@ -5321,6 +5332,20 @@ mod tests {
 			.iter()
 			.flat_map(|&n| shown(doc, n))
 			.collect()
+	}
+
+	#[test]
+	fn turkish_search_finds_the_same_rows_for_uppercase_and_lowercase() {
+		stencil_i18n::with_locale(stencil_i18n::Locale::parse("tr-TR").unwrap(), || {
+			let mut doc = Document::new();
+			let root = doc.body();
+			page(&mut doc, root, &[("Görünüm", &["Yazı tipi", "İmleç", "Renkler"])]);
+			for query in ["yazı tipi", "YAZI TİPİ", "yazi tipi"] {
+				assert_eq!(filter(&mut doc, root, &terms(query)), 1);
+				assert_eq!(shown(&doc, root), [stencil_i18n::search_key("Yazı tipi")]);
+			}
+			assert_eq!(filter(&mut doc, root, &terms("imleç")), 1);
+		});
 	}
 
 	#[test]

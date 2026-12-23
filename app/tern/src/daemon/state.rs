@@ -798,9 +798,10 @@ pub(super) enum ResumePlan {
 	/// Start the interactive integrated login shell and hand `argv` via a
 	/// one-time `0600` file (`TERN_RESUME_FILE`) executed at its first prompt.
 	ShellFile { argv: Vec<String>, cwd: String },
-	/// The selected record specified an explicit `cwd` key whose directory no
-	/// longer exists; per protocol, do not resume it or fall back to heuristics.
-	Blocked,
+	/// The selected record's explicit `cwd` key names `dir`, which is not
+	/// there now; per protocol, do not resume it anywhere else or fall back to
+	/// heuristics. A restored pane waits for it (`server::persist`).
+	Blocked { dir: PathBuf },
 }
 
 /// Current Unix wall-clock time in milliseconds.
@@ -884,13 +885,14 @@ pub(super) fn plan_resume(
 	// resume!), else OS process cwd at acceptance (if it still exists), else
 	// the pane's start directory (never untrusted OSC 7).
 	let cwd = if let Some(explicit) = &record.cwd {
-		if !Path::new(explicit).is_dir() {
+		let dir = Path::new(explicit);
+		if !dir.is_dir() {
 			tracing::info!(
 				pane = pane.pane,
 				cwd = %explicit,
-				"skipping OSC 7577 resume because explicit cwd no longer exists"
+				"not resuming an OSC 7577 record while its explicit cwd is unavailable"
 			);
-			return Some(ResumePlan::Blocked);
+			return Some(ResumePlan::Blocked { dir: dir.to_owned() });
 		}
 		explicit.clone()
 	} else if let Some(pcwd) = record
@@ -920,6 +922,14 @@ pub(super) fn plan_resume(
 	} else {
 		Some(direct(cwd))
 	}
+}
+
+/// The shell standing in for saved pane `pane`'s program while that waits
+/// for its folder: the pane's own, or empty (this host's) when its program
+/// ran as the pane's first process, with no shell to go back to.
+pub(super) fn stand_in(pane: &PaneState) -> &str {
+	let bare = pane.resume.iter().any(|r| r.first_process) && !pane.args.iter().any(|a| a == "-c");
+	if bare { "" } else { &pane.program }
 }
 
 /// `argv` as a console runs it: a `tern.exe` program becomes the `tern.com`
@@ -1114,7 +1124,8 @@ pub(super) fn restartable(line: &str) -> bool {
 		return false;
 	};
 	let name = name.to_lowercase();
-	match Program::named(&name) {
+	let name = crate::program::strip_exe(&name);
+	match Program::named(name) {
 		Program::Claude
 		| Program::Codex
 		| Program::Omp
@@ -1134,7 +1145,7 @@ pub(super) fn restartable(line: &str) -> bool {
 		| Program::Lazygit
 		| Program::Pager => true,
 		// Not the GUI editors' launchers, which open windows of their own.
-		Program::Editor => !matches!(name.as_str(), "zed" | "code" | "cursor" | "subl" | "windsurf"),
+		Program::Editor => !matches!(name, "zed" | "code" | "cursor" | "subl" | "windsurf"),
 		// Not emacsclient, which may open a frame of the server's.
 		Program::Emacs => name == "emacs",
 		_ => false,
@@ -2343,9 +2354,10 @@ mod tests {
 
 		// Missing explicit cwd blocks resumption rather than falling back.
 		let mut missing_cwd = rec(40, &["lazygit"], "uid:501");
-		missing_cwd.cwd = Some(dir.path().join("gone").to_string_lossy().into_owned());
+		let gone = dir.path().join("gone");
+		missing_cwd.cwd = Some(gone.to_string_lossy().into_owned());
 		p.resume = vec![missing_cwd];
-		assert_eq!(plan_resume(&p, "uid:501", false), Some(ResumePlan::Blocked));
+		assert_eq!(plan_resume(&p, "uid:501", false), Some(ResumePlan::Blocked { dir: gone }));
 
 		// Existing explicit cwd plans ShellFile for integrated login shells.
 		p.resume[0].cwd = Some(dir.path().to_string_lossy().into_owned());
@@ -2662,6 +2674,8 @@ mod tests {
 			"less log.txt",
 			"gemini",
 			"emacs -nw notes.org",
+			"emacs.exe",
+			"nvim.exe",
 		] {
 			assert!(restartable(line) || line.starts_with("tern acp"), "{line:?}");
 			// An agent pane whose chat reported no session runs it again.
@@ -2678,6 +2692,11 @@ mod tests {
 			"npm run dev",
 			"rm -rf build",
 			"code --wait x",
+			"code.cmd .",
+			"code.exe .",
+			"cursor.cmd .",
+			"zed.exe .",
+			"emacsclient.exe",
 			"kubectl apply -f x.yaml",
 			"brew upgrade",
 			"claude; rm -rf x",

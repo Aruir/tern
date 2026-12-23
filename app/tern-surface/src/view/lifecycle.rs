@@ -725,6 +725,8 @@ impl View {
 					.unwrap_or(now),
 			);
 		}
+		drop(st);
+		self.settle_fold(ui);
 		changed
 	}
 

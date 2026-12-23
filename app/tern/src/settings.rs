@@ -29,9 +29,9 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 pub use shell::{
 	ACP_ENV, AgentPlacement, BlockKind, COMPLETE_ENV, ENV_CAPTURE_ENV, EXE_ENV, FocusEdge,
-	LENSES_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape, Scrollbar,
-	SplitDir, TabDir, acp_var, localized_prompt_style_label, pane_vars, prompt_segment_names,
-	prompt_style_label, start_folder_in,
+	LENSES_ENV, LENSES_OFF_ENV, MiddlePaste, NewBlocks, PasteSettings, Permission, PointerShape,
+	RightClick, Scrollbar, SplitDir, TabDir, acp_var, localized_prompt_style_label, pane_vars,
+	prompt_segment_names, prompt_style_label, start_folder_in,
 };
 use stencil_i18n::LanguagePref;
 use stencil_kit::cell::CellAdjust;
@@ -44,8 +44,8 @@ use stencil_window::{RenderOptions, grammar::Grammar};
 use tern_surface::{Chat, ChatWidth, view::TAB_WIDTH};
 pub(crate) use theme::Adjustment;
 pub use theme::{
-	ColorAdjustments, ComposerText, CursorSettings, Density, DiffLayout, Headings, MarkdownColors,
-	Material, ReduceMotion, Ripples, ThemePref,
+	BackgroundSettings, BackgroundSource, ColorAdjustments, ComposerText, CursorSettings, Density,
+	DiffLayout, Headings, MarkdownColors, Material, ReduceMotion, Ripples, ThemePref,
 };
 
 /// The settings file name inside [`config_dir`].
@@ -72,6 +72,12 @@ pub const WEIGHT_RANGE: (u16, u16) = (100, 900);
 
 /// What agent blocks run by default.
 pub const DEFAULT_AGENT: &str = "omp";
+
+/// Smallest and largest slideshow intervals in seconds.
+pub const BACKGROUND_INTERVAL_RANGE: (u32, u32) = (1, 86_400);
+
+/// Smallest and largest slideshow crossfade durations in milliseconds.
+pub const BACKGROUND_FADE_MS_RANGE: (u32, u32) = (100, 10_000);
 
 /// The default background opacity (%): the baked profile's
 /// `background-opacity = 0.6` ([`crate::profile`]).
@@ -123,6 +129,17 @@ pub const DEFAULT_PREFS_WIDTH: u16 = 440;
 
 /// The narrowest a program's settings sheet docks (px).
 pub const MIN_PREFS_WIDTH: u16 = 360;
+
+/// The Agent Inspector's default width (px; [`Settings::inspector_width`]).
+pub const DEFAULT_INSPECTOR_WIDTH: u16 = 300;
+
+/// The narrowest and widest Agent Inspector (px; the view also keeps the
+/// chat beside it at least [`MIN_INSPECTOR_CHAT`] wide, else folds it).
+pub const INSPECTOR_WIDTH_RANGE: (u16, u16) = (272, 520);
+
+/// The narrowest the omp chat beside the Agent Inspector gets (px): a
+/// narrower one folds the inspector away until the chat has room again.
+pub const MIN_INSPECTOR_CHAT: u16 = 460;
 
 /// Smallest and largest [`Settings::park_pile_size`] (times its own size).
 pub const PARK_PILE_SIZE_RANGE: (f32, f32) = (0.5, 2.0);
@@ -487,10 +504,15 @@ pub struct Settings {
 	/// Color adjustments applied to the window after drawing its contents.
 	#[section]
 	pub color_adjustments:       ColorAdjustments,
+	/// An image, GIF, video or slideshow behind terminal text on desktop.
+	#[section]
+	pub background:              BackgroundSettings,
 	/// Finishing a selection copies it.
 	pub copy_on_select:          bool,
 	/// Whether a middle click pastes the primary selection (Linux).
 	pub middle_paste:            MiddlePaste = MiddlePaste::Desktop,
+	/// What a plain right-click in a terminal does (Windows).
+	pub right_click:             RightClick = RightClick::Paste,
 	/// Eased mouse-wheel steps in terminals, editors and lists; off,
 	/// scrolling is immediate and terminals use whole rows.
 	pub smooth_scroll:           bool = true,
@@ -806,6 +828,10 @@ pub struct Settings {
 	/// Built-in lens ids (`git.log`, `tern_lens::FAMILIES`) that stay off
 	/// while [`Self::command_lenses`] is on: their commands print cells.
 	pub lenses_disabled:         Vec<String>,
+	/// Every shell command and its output reads as one block: a line divides
+	/// it from the next, and under the pointer it shows how it ended and
+	/// copies or folds. Lens blocks keep their own toolbar. Off by default.
+	pub command_blocks:          bool,
 	/// A finished shell command's output longer than this many lines folds
 	/// to its first and last lines, and one command keeps this many lines
 	/// or an eighth of the scrollback, whichever is more (default
@@ -877,6 +903,12 @@ pub struct Settings {
 	/// feature out and omp shows them as before the tray, as counts over
 	/// the composer. Running sessions follow at once. On by default.
 	pub agents_tray:             bool = true,
+	/// The Agent Inspector: a column at the stage's right edge beside omp's
+	/// chat showing its subagents and their state (`view::inspector`),
+	/// while the focused pane is an omp chat with the tray and the window
+	/// has room (Settings › Appearance › Programs › Agent Inspector, the
+	/// palette's Show Agent Inspector). Off by default.
+	pub agent_inspector:         bool,
 	/// omp's composer stays open while its pane is not the one being typed
 	/// in; off (the default), it folds to one row.
 	pub keep_composer_open:      bool,
@@ -1035,6 +1067,10 @@ pub struct Settings {
 	/// its pane (px, at least [`MIN_PREFS_WIDTH`]; the pane also keeps it
 	/// within its own width).
 	pub prefs_width:             u16 = DEFAULT_PREFS_WIDTH,
+	/// How wide the Agent Inspector stands (px,
+	/// [`INSPECTOR_WIDTH_RANGE`]); kept while the window is too narrow to
+	/// show it that wide, so it comes back as it was.
+	pub inspector_width:         u16 = DEFAULT_INSPECTOR_WIDTH,
 	/// Where the parked panes' pile rests on the stage's bottom edge: its
 	/// center as a share of the stage's width (0.5, the middle), set by
 	/// sliding a card of the pile sideways (`view::park`).
@@ -1267,8 +1303,9 @@ pub struct FileTreeSettings {
 	/// selects it, and a double click or Space glimpses it.
 	pub preview_click:  bool = true,
 	/// In a git checkout the views (Files, Changes, Branches & tags) show as
-	/// one-click tabs in the title bar over the pane where it has room
-	/// (`view::files::band`); off, they drop out of the header's title.
+	/// one-click tabs in the title bar over the pane, or with Side tabs in
+	/// the pane's header, where there is room (`view::files::band`); without
+	/// room, or off, they drop out of the header's title.
 	pub view_tabs:      bool = true,
 }
 
@@ -1735,6 +1772,15 @@ impl Settings {
 			let value = adjustment.field(&mut settings.color_adjustments);
 			*value = (*value).clamp(min, max);
 		}
+		settings.background.opacity = settings.background.opacity.min(100);
+		settings.background.interval = settings
+			.background
+			.interval
+			.clamp(BACKGROUND_INTERVAL_RANGE.0, BACKGROUND_INTERVAL_RANGE.1);
+		settings.background.fade_ms = settings
+			.background
+			.fade_ms
+			.clamp(BACKGROUND_FADE_MS_RANGE.0, BACKGROUND_FADE_MS_RANGE.1);
 		settings.opacity = settings.opacity.min(100);
 		settings.pane_opacity = settings.pane_opacity.map(|o| o.min(100));
 		settings.blur = settings.blur.min(MAX_BLUR);
@@ -1745,6 +1791,9 @@ impl Settings {
 		settings.padding_x = settings.padding_x.min(MAX_PADDING);
 		settings.padding_y = settings.padding_y.min(MAX_PADDING);
 		settings.prefs_width = settings.prefs_width.max(MIN_PREFS_WIDTH);
+		settings.inspector_width = settings
+			.inspector_width
+			.clamp(INSPECTOR_WIDTH_RANGE.0, INSPECTOR_WIDTH_RANGE.1);
 		settings.park_pile = if settings.park_pile.is_finite() {
 			settings.park_pile.clamp(0.0, 1.0)
 		} else {

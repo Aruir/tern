@@ -141,6 +141,11 @@ pub const fn signed_out(app: &Tern) -> bool {
 	app.account.applies && !app.account.signed_in
 }
 
+/// Whether the window signs in: it carries the Stencil account.
+pub const fn applies(app: &Tern) -> bool {
+	app.account.applies
+}
+
 /// Whether a scenario signed the window in (`account signed-in`): no
 /// account worker holds a session, so a recording's upload sends a stand-in
 /// token (to a local clip service, `TERN_LIVE_URL`).

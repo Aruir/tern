@@ -3193,6 +3193,18 @@
 		}
 	}
 
+	/* .sf-act would shrink the well to the code, leaving no room for its absolute copy icon. */
+	:is(.sf-overlay, .sf-col)[data-role='omp.overlay.login']:not(.ph) [data-role='omp.login.code'] {
+		align-self: stretch;
+		container: sf-login-code / inline-size;
+	}
+	/* In narrow wells the whole code still copies on click, as on phones. */
+	@container sf-login-code (width < 320px) {
+		[data-role='omp.login.code'] > .sf-icon {
+			display: none;
+		}
+	}
+
 	/* ---------- hotkeys */
 	.sf-overlay[data-role='omp.overlay.hotkeys'] .sf-ov-body {
 		> .sf-col {

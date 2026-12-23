@@ -373,6 +373,38 @@ fn heard(plugin: &WindowPlugin) -> Vec<String> {
 }
 
 #[test]
+fn git_annotation_clicks_deliver_the_path_only_to_the_note_owner() {
+	let dir = tempfile::tempdir().unwrap();
+	let entry = r#"
+		local tern = require("tern")
+		heard = {}
+		tern.on("annotation", function(ev, cx)
+			table.insert(heard, `{ev.pane}:{ev.id}:{ev.act}:{ev.path or "-"}`)
+			return true
+		end)
+		tern.on("annotation", function()
+			table.insert(heard, "unexpected second handler")
+		end)
+	"#;
+	let mut app =
+		event_app(vec![start(dir.path(), "other", entry), start(dir.path(), "owner", entry)]);
+	let pane = app.session.focus_id().unwrap();
+	super::super::notes::git_event(&mut app, pane, "owner", "git", "src/[odd].rs");
+	super::super::notes::event(
+		&mut app,
+		pane,
+		"owner",
+		"surface",
+		tern_surface::notes::NoteAct::Leave,
+	);
+	assert!(heard(&app.plugins.registry.plugins[0]).is_empty());
+	assert_eq!(heard(&app.plugins.registry.plugins[1]), [
+		format!("{}:git:click:src/[odd].rs", lua_id(pane)),
+		format!("{}:surface:leave:-", lua_id(pane)),
+	]);
+}
+
+#[test]
 fn unsubscribed_titles_do_not_delay_focus() {
 	let dir = tempfile::tempdir().unwrap();
 	let probe = start(
@@ -741,6 +773,59 @@ fn a_canvas_split_let_go_of_keeps_its_shares_and_tells_its_owner() {
 }
 
 #[test]
+fn the_composers_review_chip_asks_overrides_before_opening_a_review() {
+	use crate::view::surface::{Ask, answer};
+
+	let repo = tempfile::tempdir().expect("repo");
+	let init = std::process::Command::new("git")
+		.args(["init", "-q"])
+		.current_dir(repo.path())
+		.status()
+		.expect("git");
+	assert!(init.success());
+	let mut app = Tern::new(Session::new(Settings::default(), repo.path().to_path_buf(), true));
+	let pane = app.session.focus_id().expect("focused pane");
+	// Clicks the chip: whether a review shows then, and the toasts.
+	let click = |app: &mut Tern| {
+		answer(app, vec![Ask::ReviewChanges { pane }]);
+		app.render();
+		let ui = &app.ui;
+		let toasts: Vec<String> = ui
+			.children(ui.body())
+			.iter()
+			.copied()
+			.filter(|&node| ui.has_class(node, "toast"))
+			.map(|node| ui.text_content(node))
+			.collect();
+		(app.session.glimpse().is_some(), toasts)
+	};
+	assert_eq!(click(&mut app), (true, vec![]), "Tern's review opens without a plugin");
+	assert_eq!(click(&mut app), (false, vec![]), "and closes again");
+
+	let dir = tempfile::tempdir().expect("tmp");
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		local asked = 0
+		tern.override("review_changes", function(cx)
+			asked += 1
+			cx:toast("info", "asked " .. asked)
+			return asked == 1
+		end)
+	"#,
+	);
+	let (open, toasts) = click(&mut app);
+	assert!(!open, "the plugin took the review over");
+	assert_eq!(toasts, ["asked 1"]);
+	let (open, toasts) = click(&mut app);
+	assert!(open, "the plugin declined, so Tern's review opens");
+	assert_eq!(toasts.last().map(String::as_str), Some("asked 2"));
+}
+
+#[test]
 fn a_command_can_only_name_its_own_plugins_blocks() {
 	let dir = tempfile::tempdir().expect("tmp");
 	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
@@ -830,6 +915,56 @@ fn a_scoped_command_is_available_and_runs_only_in_its_block() {
 	let block = focused_block(&app).map(str::to_owned);
 	assert!(palette_commands(&mut app, block.as_deref()).is_empty());
 	let _ = keymap::apply(&app.session.settings, &PluginKeys::default());
+}
+
+#[test]
+fn a_command_scoped_to_a_built_in_block_runs_only_there() {
+	use stencil_git::repos::Place;
+	use stencil_ui::Tag;
+
+	use crate::session::file::Where;
+
+	let dir = tempfile::tempdir().expect("tmp");
+	let mut app = Tern::new(Session::new(Settings::default(), dir.path().to_path_buf(), true));
+	load_entry(
+		&mut app,
+		dir.path(),
+		"probe",
+		r#"
+		local tern = require("tern")
+		for _, block in {"git", "file"} do
+			tern.command({id = block, title = block, block = block, run = function() end})
+		end
+	"#,
+	);
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let runs = |app: &mut Tern| {
+		["git", "file"].map(|id| {
+			let block = focused_block(app).map(str::to_owned);
+			let listed = palette_commands(app, block.as_deref())
+				.iter()
+				.any(|c| c.action == format!("plugin.probe.{id}"));
+			let ran = run_action(app, &format!("plugin.probe.{id}"));
+			assert_eq!(listed, ran, "{id}: the palette lists what runs");
+			ran
+		})
+	};
+	app.render();
+	assert_eq!(runs(&mut app), [false, false], "a terminal");
+
+	let git = app
+		.session
+		.new_git(Place::local(dir.path().to_path_buf()), Where::Beside);
+	app.session.focus(git);
+	app.render();
+	crate::view::stage::focus_grid(&mut app);
+	assert_eq!(runs(&mut app), [true, false], "a git block");
+
+	let root = app.stage.pane_root(git).expect("git root");
+	let field = app.ui.create(Tag::Input);
+	app.ui.append(root, field);
+	app.ui.focus(field);
+	assert_eq!(runs(&mut app), [false, false], "a text field in it");
 }
 
 #[test]
@@ -1431,4 +1566,216 @@ fn a_non_revealing_edit_of_a_zoomed_tab_tells_no_zoom_change() {
 	app.session.toggle_zoom();
 	let _ = poll(&mut app);
 	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["true", "false"]);
+}
+
+/// Runs `git args` in `dir`; whether it succeeded.
+fn git(dir: &std::path::Path, args: &[&str]) -> bool {
+	std::process::Command::new("git")
+		.args(args)
+		.current_dir(dir)
+		.output()
+		.expect("git runs")
+		.status
+		.success()
+}
+
+/// Makes `dir` a repository with `a.txt` committed on `main`: its root as
+/// git resolves it.
+fn repository(dir: &std::path::Path) -> PathBuf {
+	assert!(git(dir, &["init", "-q", "-b", "main"]));
+	for (key, value) in
+		[("user.name", "Test"), ("user.email", "test@example.com"), ("commit.gpgsign", "false")]
+	{
+		assert!(git(dir, &["config", key, value]));
+	}
+	std::fs::write(dir.join("a.txt"), "one\n").expect("write");
+	assert!(git(dir, &["add", "-A"]));
+	assert!(git(dir, &["commit", "-q", "-m", "first"]));
+	dir.canonicalize().expect("a root")
+}
+
+/// Adds `count` commits that change nothing to `dir`'s `main`.
+fn more_history(dir: &std::path::Path, count: usize) {
+	use std::io::Write as _;
+
+	let commit =
+		"commit refs/heads/main\ncommitter Test <test@example.com> 1800000000 +0000\ndata 0\n";
+	let mut import = std::process::Command::new("git")
+		.args(["fast-import", "--quiet"])
+		.current_dir(dir)
+		.stdin(std::process::Stdio::piped())
+		.spawn()
+		.expect("git runs");
+	let stream = format!("{commit}from refs/heads/main^0\n\n{}", commit.repeat(count - 1));
+	let mut stdin = import.stdin.take().expect("a pipe");
+	stdin.write_all(stream.as_bytes()).expect("write");
+	drop(stdin);
+	assert!(import.wait().expect("git runs").success());
+}
+
+/// Polls until `done` holds.
+fn until(app: &mut Tern, done: impl Fn(&Tern) -> bool) {
+	let start = Instant::now();
+	while !done(app) {
+		assert!(start.elapsed() < Duration::from_secs(20), "timed out waiting for the worker");
+		std::thread::sleep(Duration::from_millis(10));
+		app.poll();
+	}
+}
+
+/// Opens the repository holding `dir`, no git block showing it (a shown one
+/// is watched, and reads again on its own), and waits for its first read:
+/// its place.
+fn open_repo(app: &mut Tern, dir: &std::path::Path) -> Place {
+	let dir = Place::local(dir.to_path_buf());
+	app.session.set_wake(stencil_thread::Wake::Noop);
+	app.session.repos.open(&dir);
+	until(app, |app| app.session.repos.holding(&dir).is_some_and(|r| r.ready));
+	let root = app.session.repos.holding(&dir).expect("open").root.clone();
+	Place::local(root)
+}
+
+/// Reads `root`'s repository again, as a poll or its watch would, and hands
+/// out what that found.
+fn refresh(app: &mut Tern, root: &Place) {
+	let reads = |app: &Tern| {
+		let repo = app.session.repos.get(root).expect("open");
+		repo.status_read().count
+	};
+	let before = reads(app);
+	app.session.repos.refresh(root);
+	until(app, |app| reads(app) > before);
+	app.poll();
+	app.poll();
+}
+
+/// A plugin noting the root of every `git_changed`.
+const GIT_PROBE: &str = r#"
+	heard = {}
+	tern.on("git_changed", function(ev) table.insert(heard, ev.repo) end)
+"#;
+
+#[test]
+fn a_repository_tells_plugins_once_per_change() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let work = tempfile::tempdir().expect("tmp");
+	let root = repository(work.path()).to_string_lossy().into_owned();
+	let mut app = event_app(vec![start(dir.path(), "probe", GIT_PROBE)]);
+	let place = open_repo(&mut app, work.path());
+	let work = work.path();
+	let write = |text: &str| std::fs::write(work.join("a.txt"), text).is_ok();
+	let changes: [(&str, &dyn Fn() -> bool); 9] = [
+		("an edit", &|| write("feature\n")),
+		("another edit of the file", &|| write("the feature\n")),
+		("staging", &|| git(work, &["add", "a.txt"])),
+		("a commit", &|| git(work, &["commit", "-q", "-m", "second"])),
+		("a branch checked out at the same commit", &|| {
+			git(work, &["checkout", "-q", "-b", "feature"])
+		}),
+		("an upstream", &|| git(work, &["branch", "-q", "-u", "main"])),
+		("a commit on another branch", &|| {
+			git(work, &["checkout", "-q", "-b", "other", "main~1"])
+				&& write("other\n")
+				&& git(work, &["commit", "-q", "-am", "third"])
+		}),
+		("a merge that stops on a conflict", &|| !git(work, &["merge", "-q", "feature"])),
+		("ending the merge", &|| git(work, &["merge", "--abort"])),
+	];
+	for (at, (what, change)) in changes.iter().enumerate() {
+		assert!(change(), "{what}");
+		refresh(&mut app, &place);
+		assert_eq!(heard(&app.plugins.registry.plugins[0]), vec![root.clone(); at + 1], "{what}");
+	}
+}
+
+#[test]
+fn a_repository_stays_silent_when_nothing_in_it_changed() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let work = tempfile::tempdir().expect("tmp");
+	repository(work.path());
+	more_history(work.path(), 600);
+	let mut app = event_app(vec![start(dir.path(), "probe", GIT_PROBE)]);
+	app.poll();
+	let place = open_repo(&mut app, work.path());
+	refresh(&mut app, &place);
+
+	let rows = |app: &Tern| {
+		let repo = app.session.repos.get(&place).expect("open");
+		repo.snap.commits.len()
+	};
+	let before = rows(&app);
+	let repo = app.session.repos.get_mut(&place).expect("open");
+	let commit = repo.snap.commits[1].id.clone();
+	repo.select_commit(&commit, false, false);
+	repo.load_more();
+	until(&mut app, |app| rows(app) > before);
+	app.poll();
+	app.poll();
+	assert!(app.plugins.repos.is_some(), "the plugin listens");
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), [""; 0]);
+}
+
+#[test]
+fn changes_before_a_frame_are_one_event_per_repository() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let work = tempfile::tempdir().expect("tmp");
+	let other = tempfile::tempdir().expect("tmp");
+	let root = repository(work.path()).to_string_lossy().into_owned();
+	repository(other.path());
+	let mut app = event_app(vec![start(dir.path(), "probe", GIT_PROBE)]);
+	let place = open_repo(&mut app, work.path());
+	let beside = open_repo(&mut app, other.path());
+
+	std::fs::write(work.path().join("a.txt"), "two\n").expect("write");
+	assert!(git(work.path(), &["commit", "-q", "-am", "second"]));
+	std::fs::write(work.path().join("a.txt"), "three\n").expect("write");
+	refresh(&mut app, &place);
+	refresh(&mut app, &beside);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), [root]);
+}
+
+/// The repository is open through a directory in it: the event names its
+/// root, the one `cx.git` answers with.
+#[test]
+fn git_changed_names_the_root_plugins_read() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let work = tempfile::tempdir().expect("tmp");
+	repository(work.path());
+	let sub = work.path().join("sub");
+	std::fs::create_dir(&sub).expect("a directory");
+	let probe = start(
+		dir.path(),
+		"probe",
+		r#"
+		heard = {}
+		tern.on("git_changed", function(ev, cx)
+			cx.git:repo(ev.repo):next(function(repo, err, cx)
+				assert(repo, err)
+				cx.git:status(ev.repo):next(function(status, err)
+					assert(status, err)
+					table.insert(heard, tostring(repo.root == ev.repo))
+					table.insert(heard, status.unstaged[1].path)
+				end)
+			end)
+		end)
+	"#,
+	);
+	let mut app = event_app(vec![probe]);
+	let place = open_repo(&mut app, &sub);
+	std::fs::write(sub.join("new.txt"), "new\n").expect("write");
+	refresh(&mut app, &place);
+	until(&mut app, |app| heard(&app.plugins.registry.plugins[0]).len() == 2);
+	assert_eq!(heard(&app.plugins.registry.plugins[0]), ["true", "sub/new.txt"]);
+}
+
+#[test]
+fn repositories_are_not_compared_while_no_plugin_listens() {
+	let dir = tempfile::tempdir().expect("tmp");
+	let work = tempfile::tempdir().expect("tmp");
+	repository(work.path());
+	let mut app = event_app(vec![start(dir.path(), "probe", "heard = {}")]);
+	let place = open_repo(&mut app, work.path());
+	std::fs::write(work.path().join("a.txt"), "two\n").expect("write");
+	refresh(&mut app, &place);
+	assert!(app.plugins.repos.is_none());
 }

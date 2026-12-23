@@ -536,11 +536,16 @@ impl ImageCache {
 	/// Whether any raster still awaits its completion callback, or an SVG its
 	/// plate's measure.
 	pub(crate) fn pending_images(&self) -> bool {
-		self.decoding != 0
-			|| self.plates.pending()
+		self.loading()
 			|| self.entries.values().any(|image| {
 				!image.users.is_empty() && matches!(image.data, CachedData::Missing(Missing::Absent))
 			})
+	}
+
+	/// Whether images shown are being decoded or measured: they change size
+	/// once they land.
+	pub(crate) fn loading(&self) -> bool {
+		self.decoding != 0 || self.plates.pending()
 	}
 
 	/// Whether this callback still has a live decode to drive.

@@ -199,8 +199,9 @@ pub struct Pane {
 	/// Its program exiting with status 0 ends its whole session (`tern new
 	/// … --end-on-success`); the structure keeps it.
 	pub end_on_success:       bool,
-	/// The block closed with its tab that it reopens, as its host's daemon
-	/// numbers it: its first start there brings back what that block ran
+	/// The block its next start brings back, as its host's daemon numbers
+	/// it: one closed with its tab, or itself when it restarts to go on with
+	/// what it runs
 	/// ([`Spawn::reopens`](crate::daemon::wire::Spawn::reopens)).
 	pub(super) reopens:       Option<u64>,
 	/// The shell it runs on this machine (the Shell setting's program, else
@@ -255,6 +256,8 @@ pub struct Pane {
 	pub(crate) cold_search:   Option<ColdSearch>,
 	/// The notes plugins set on its text, which its surface views draw.
 	pub notes:                PaneNotes,
+	/// Notes and file badges plugins contribute to this git pane, never saved.
+	pub git_annotations:      git::annotations::Annotations,
 }
 
 /// The notes plugins set on a pane's text (`cx.session:annotate`), which
@@ -1190,6 +1193,7 @@ impl Pane {
 			show_unsent: false,
 			cold_search: None,
 			notes: PaneNotes::default(),
+			git_annotations: git::annotations::Annotations::default(),
 		}
 	}
 

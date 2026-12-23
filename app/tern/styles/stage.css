@@ -262,6 +262,10 @@
 		cursor: default;
 	}
 
+	.tn-pane > .tn-body > .tv {
+		object-fit: cover;
+	}
+
 	/* unfocused panes recede (the profile's unfocused-split-opacity): a wash over the body, so the text dims and the
    surface steps back with it and the focused pane reads as the lifted one even where nothing is printed. The wash
    is an opaque color at --tn-dim's opacity (Settings › Appearance › Panes › Dim unfocused panes, stage.rs), the
@@ -1898,5 +1902,87 @@
 		&.off {
 			display: none;
 		}
+	}
+}
+
+/* ---------- the Agent Inspector's column (view/inspector_dock.rs): it hangs just outside the stage's right edge
+   (left:100%, the Files pane's mirror) and the stage gives up its width as an inline margin-right (0 while folded), so
+   it keeps the stage's top and bottom under every layout's bars. Its width is inline window px; what fills it is
+   view/inspector.rs's, the content zooming itself. The resize edge is its sibling, over the seam. Folded (.on off) it
+   is display:none, keeping what it holds */
+@layer defaults {
+	@scope (.tn-stage) {
+		:scope > .tn-inspector {
+			background: var(--bg-3);
+			box-shadow: inset 1px 0 0 var(--l2);
+			html.tn-themed &,
+			html.glass & {
+				background: var(--fill-1);
+			}
+			/* islands and tiles, where every pane is a card: no card or rule of its own. Like Files, the column
+			   lies on the window's glass beside the cards, so no square edge meets a card's rounded corner */
+			html.dense-islands &,
+			html.lay-tiles & {
+				background: none;
+				box-shadow: none;
+			}
+		}
+	}
+}
+@scope (.tn-stage) {
+	:scope > .tn-inspector {
+		position: absolute;
+		z-index: 31;
+		top: 0;
+		bottom: 0;
+		left: 100%;
+		display: none;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+		overflow: clip;
+		&.on {
+			display: flex;
+		}
+		/* islands and tiles: the column stands from the cards' top to their foot */
+		html:is(.dense-islands, .lay-tiles) & {
+			top: var(--tn-card-in);
+			bottom: var(--tn-card-in);
+		}
+	}
+	:scope > .tn-insp-grip {
+		display: none;
+		position: absolute;
+		z-index: 32;
+		top: 0;
+		bottom: 0;
+		left: 100%;
+		width: 7px;
+		margin-left: -4px;
+		cursor: col-resize;
+		outline: none;
+		transition: background 0.15s var(--ease);
+		&.on {
+			display: block;
+		}
+		&:hover,
+		&:focus-visible,
+		&.dragging {
+			transition: background 0s;
+			background: linear-gradient(
+				90deg,
+				transparent 3px,
+				var(--accent-ring) 3px 4px,
+				transparent 4px
+			);
+		}
+	}
+}
+/* while the edge is dragged the pointer keeps its resize cursor over the panes and the column */
+html.tn-insp-drag {
+	cursor: col-resize;
+	.tn-stage,
+	.tn-stage > .tn-inspector {
+		cursor: col-resize;
 	}
 }

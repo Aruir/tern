@@ -139,6 +139,7 @@ lists every file and dependency of the standard library with its license.
 SOURCE NOTICE: lib/theme-geist/fonts/Geist-OFL.txt
 -------------------------------------------------------------------------------
 
+Copyright 2026 The Geist Project Authors (https://github.com/vercel/geist-font)
 Copyright (c) 2023 Vercel, in collaboration with basement.studio
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
@@ -2476,6 +2477,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+`provider-neuralwatt.svg` is the Terracotta logomark from [Neuralwatt's brand assets](https://neuralwatt.com/brand).
 
 Every `provider-*` logo, from LobeHub or drawn from the provider's own site or docs, is a
 trademark of its owner, shown only to name that provider.

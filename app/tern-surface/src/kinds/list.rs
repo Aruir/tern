@@ -167,9 +167,9 @@ pub fn reveal_offset(top: f32, h: f32, view_top: f32, view_h: f32, at: RevealAt)
 	}
 }
 
-/// `c` lowercased to one char, keeping char indices aligned.
+/// `c` folded for search to one char, keeping char indices aligned.
 fn lower(c: char) -> char {
-	c.to_lowercase().next().unwrap_or(c)
+	stencil_i18n::search_lowercase(c).next().unwrap_or(c)
 }
 
 /// The char ranges of `label` to mark for `filter`: the first
@@ -253,6 +253,8 @@ struct ItemData {
 	icon:     Option<String>,
 	/// `hint` key names.
 	hint:     Vec<String>,
+	/// Other opens a text field on the first tap, before its editor arrives.
+	other:    bool,
 	/// Inline action advertised by an omp ask choice's menu.
 	note:     bool,
 	/// `disabled`.
@@ -279,6 +281,12 @@ impl ItemData {
 				.filter_map(Value::as_str)
 				.map(str::to_owned)
 				.collect(),
+			other: !disabled
+				&& match p.str("role") {
+					Some("omp.ask.other" | "omp.ask.other.check") => true,
+					Some("omp.ask.option" | "omp.ask.check") => node.id().ends_with("/other"),
+					_ => false,
+				},
 			note: !disabled
 				&& matches!(p.str("role"), Some("omp.ask.option" | "omp.ask.check"))
 				&& p.obj("actions").is_some_and(|a| {
@@ -429,10 +437,12 @@ impl ItemView {
 				if ui.component_state::<Kbds>(self.hint).is_none() {
 					ui.attach_component::<Kbds>(self.hint, Kbds::default());
 				}
-				let keys: Vec<&str> = new.hint.iter().map(String::as_str).collect();
-				ui.patch_component::<Kbds>(self.hint, Kbds::default().named_keys(&keys));
+				ui.patch_component::<Kbds>(self.hint, Kbds::default().named_keys(&new.hint));
 			}
 			ui.toggle_class(self.hint, "sf-hidden", new.hint.is_empty());
+		}
+		if old.is_none_or(|(o, _)| o.other != new.other) {
+			ui.toggle_class(self.el, "sf-types", new.other);
 		}
 		if old.is_none_or(|(o, _)| o.disabled != new.disabled) {
 			ui.toggle_class(self.el, "off", new.disabled);
@@ -1329,6 +1339,13 @@ mod tests {
 			.into_iter()
 			.map(|r| (r.start, r.end))
 			.collect()
+	}
+
+	#[test]
+	fn turkish_marks_take_the_first_occurrence_in_any_case() {
+		stencil_i18n::with_locale(stencil_i18n::Locale::parse("tr").unwrap(), || {
+			assert_eq!(runs("aışık ışık", "IŞIK"), [(1, 5)]);
+		});
 	}
 
 	#[test]

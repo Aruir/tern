@@ -2074,7 +2074,7 @@ fn history_row(ui: &mut Document, root: NodeId, s: &Session, group: &Group, i: u
 				</div>
 				<div ref={&mut body} class="tn-ib-b"/>
 			</div>
-			<button class="tn-ib-x" tabindex="-1" aria-label={tr!("phone.inbox.dismiss_2")} title={tr!("phone.inbox.dismiss_3")}
+			<button class="tn-ib-x" tabindex="-1" aria-label={tr!("phone.inbox.dismiss_2")} title={tr!("phone.inbox.dismiss_3", shortcut = stencil_kit::named_chord(&["backspace"]))}
 				on:click={move |doc, ev| {
 					ev.stop();
 					doc.emit(ev.current, InboxAction::Dismiss(stop));

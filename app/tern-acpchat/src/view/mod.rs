@@ -23,6 +23,7 @@
 //!   then OSC 52) and Edit, and card buttons.
 
 pub mod dock;
+mod news;
 pub mod tools;
 pub mod transcript;
 mod tray;
@@ -45,7 +46,8 @@ pub enum Action {
 	/// The user folded or unfolded the tool node `key`.
 	Toggle {
 		/// The node's fold key (a `toolCallId`, `<toolCallId>/agent`,
-		/// `plan-<entry id>`, `<compactionId>/compaction`, `<planId>/plan`).
+		/// `plan-<entry id>`, `<compactionId>/compaction`, `<planId>/plan`,
+		/// `news-<entry id>/<group index>`).
 		key:       String,
 		/// The new fold.
 		collapsed: bool,

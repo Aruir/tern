@@ -287,6 +287,9 @@ pub fn tick(app: &mut Tern) {
 /// element per widget, and redraws those whose face changed.
 pub fn sync(app: &mut Tern) {
 	let _span = tracing::trace_span!("widgets_sync").entered();
+	// Record a chat's last reading even before its widget is placed.
+	#[cfg(desktop)]
+	feeds::observe(app);
 	let bar = has_bar(app);
 	// A window narrowed into the phone shell has none left to edit.
 	if !bar && editing(app) {
@@ -482,11 +485,9 @@ fn draw_all(app: &mut Tern, editing: bool) {
 	};
 	let mut card = cards::take(app);
 	let cx = Cx { app, facts: facts.as_ref(), decls: &decls, pane, now };
-	let previous = app
-		.widgets
-		.drawn
-		.as_ref()
-		.filter(|d| d.locale == drawn.locale);
+	let previous = app.widgets.drawn.as_ref();
+	let locale_changed = previous.is_some_and(|d| d.locale != drawn.locale);
+	let previous = previous.filter(|_| !locale_changed);
 	let mut after = false;
 	let mut patches = Vec::new();
 	for root in slots(app) {
@@ -517,7 +518,9 @@ fn draw_all(app: &mut Tern, editing: bool) {
 			patches.push((root, at, preview, face.filter(|_| patch), next, label));
 		}
 	}
-	let read = card.as_mut().is_some_and(|c| c.read(&cx));
+	let read = card
+		.as_mut()
+		.is_some_and(|c| c.read(&cx) || previous.is_none());
 	let pane = cx.pane;
 	let ui = &mut app.ui;
 	for (root, at, preview, face, next, name) in patches {
@@ -533,7 +536,7 @@ fn draw_all(app: &mut Tern, editing: bool) {
 		}
 	}
 	ui.set_attr(app.widgets.empty, "hidden", !(editing && app.session.settings.widgets.is_empty()));
-	cards::give(app, card, read);
+	cards::give(app, card, read || locale_changed);
 	if editing {
 		edit::sync(app, &Seen { facts: facts.as_ref(), decls: &decls, pane, now });
 	}

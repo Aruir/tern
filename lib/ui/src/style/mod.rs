@@ -87,6 +87,7 @@ pub(crate) use self::{
 	cascade::{departs_undeclared, undeclared_style, zoom_lengths},
 	groups::group_mask,
 	inline::typed_declaration,
+	sheet::{SheetKeyframes, confinement_allows},
 };
 pub use self::{
 	inline::{Bound, InlineStyle, PatchStyle, Style, VarValue},
@@ -801,7 +802,7 @@ pub struct Styles {
 	/// Rules by subject feature.
 	index: RuleIndex,
 	/// `@keyframes` by name (later definitions win).
-	keyframes: HashMap<String, Rc<css::Keyframes>>,
+	keyframes: HashMap<String, Rc<SheetKeyframes>>,
 	/// Longhands declared by any keyframe, conservatively retained after
 	/// removal.
 	keyframe_properties: Longhands,
@@ -937,6 +938,12 @@ impl Default for Styles {
 impl Styles {
 	/// The `@keyframes` block named `name` (the last registered one wins).
 	pub fn keyframes(&self, name: &str) -> Option<&css::Keyframes> {
+		self.sheet_keyframes(name).map(|keyframes| &keyframes.block)
+	}
+
+	/// [`Styles::keyframes`] as registered: with whether its sheet is a
+	/// confined one.
+	pub(crate) fn sheet_keyframes(&self, name: &str) -> Option<&SheetKeyframes> {
 		self.keyframes.get(name).map(Rc::as_ref)
 	}
 
@@ -1052,7 +1059,7 @@ impl Styles {
 			.flat_map(|s| s.rules.iter().cloned())
 			.collect();
 		for old in removed.iter().flat_map(|s| &s.keyframes) {
-			if let Some(active) = self.keyframes.get_mut(old.name.as_str())
+			if let Some(active) = self.keyframes.get_mut(old.block.name.as_str())
 				&& Rc::ptr_eq(active, old)
 			{
 				if let Some(previous) = self
@@ -1060,11 +1067,11 @@ impl Styles {
 					.iter()
 					.rev()
 					.flat_map(|sheet| sheet.keyframes.iter().rev())
-					.find(|keyframes| keyframes.name == old.name)
+					.find(|keyframes| keyframes.block.name == old.block.name)
 				{
 					*active = Rc::clone(previous);
 				} else {
-					self.keyframes.remove(old.name.as_str());
+					self.keyframes.remove(old.block.name.as_str());
 				}
 			}
 		}
@@ -4571,10 +4578,15 @@ fn spares(doc: &Document, node: NodeId, changed: &Longhands) -> Option<Longhands
 		.matched
 		.iter()
 		.filter(|m| m.pseudo.is_none())
-		.flat_map(|m| m.rule.declarations().iter())
-		.chain(inline.map_or_default(InlineStyle::rest))
-		.chain(&hints);
-	for d in declarations {
+		.flat_map(|m| m.rule.declarations().iter().map(|d| (d, m.rule.confined)))
+		.chain(
+			inline
+				.map_or_default(InlineStyle::rest)
+				.iter()
+				.map(|d| (d, false)),
+		)
+		.chain(hints.iter().map(|d| (d, false)));
+	for (d, confined) in declarations {
 		let p = d.property;
 		if logical_reads_change(p) || p.longhands().iter().copied().any(logical_reads_change) {
 			return None;
@@ -4591,7 +4603,13 @@ fn spares(doc: &Document, node: NodeId, changed: &Longhands) -> Option<Longhands
 				if !longhands.iter().any(|&l| has_longhand(changed, l)) {
 					continue;
 				}
-				let resolved = resolve::resolve(p, raw, vars, n.style.base.scheme());
+				// As the cascade resolves it ([`Rule::confined`]).
+				let scheme = n.style.base.scheme();
+				let resolved = resolve::resolve(p, raw, vars, scheme).filter(|list| {
+					confinement_allows(confined, list, vars, |trusted| {
+						resolve::resolve(p, raw, trusted, scheme)
+					})
+				});
 				for &l in longhands.iter().filter(|&&l| has_longhand(changed, l)) {
 					let value = resolved
 						.iter()

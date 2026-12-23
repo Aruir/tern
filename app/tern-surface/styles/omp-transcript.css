@@ -165,15 +165,20 @@
 		--sf-work-gap: var(--sf-reply-gap, 0px);
 	}
 	/* Commentary leads straight into its work, whether the head follows the reply or starts
-	   inside it. A finished turn with a hover footer keeps its clearance. */
+	   inside it. A finished turn with a hover footer keeps its clearance, and so does the block
+	   above a reply that shows nothing: without a box, it adds no gap to take back. */
 	:scope
-		> .sf-col[data-role^='omp.assistant']:not(:has(> [data-role='omp.turn.usage']))
+		> .sf-col[data-role^='omp.assistant']:not(.sf-void, :has(> [data-role='omp.turn.usage']))
 		+ .sf-work-head,
 	:scope > [data-role^='omp.assistant'] > .sf-md + .sf-work-head,
 	:scope > * > .sf-deco + .sf-work:not(.sf-folded) {
 		margin-top: calc(0px - var(--sf-work-gap));
 	}
 	:scope .sf-work-head {
+		/* over the hover footer of the block above (z-index 1, earlier in the tree), whose buttons'
+		   hit boxes reach past the gap: a click on the head is never theirs */
+		position: relative;
+		z-index: 1;
 		display: flex;
 		align-items: center;
 		gap: 4px;
@@ -657,15 +662,24 @@
 	}
 	/* a footer more of the chat follows than a new message (an attempt omp retried, then the retry's
 	   work): its reply keeps the room the footer gets before a message, so it never covers what
-	   follows; a request's usage line under the reply keeps it instead */
+	   follows; a request's usage line under the reply keeps it instead. The view pairs the blocks
+	   across toasts, whose hidden elements still count as CSS siblings. */
 	.sf-main
 		> [data-role='omp.assistant']:has(> [data-role='omp.turn.usage']):has(
 			+ :not(.sf-card[data-role='omp.user'])
-		):not(:has(+ .sf-col > [data-role='omp.usage.turn'])),
-	.sf-main
-		> [data-role='omp.assistant']:has(> [data-role='omp.turn.usage'])
-		+ .sf-col:has(> [data-role='omp.usage.turn']):has(+ :not(.sf-card[data-role='omp.user'])) {
+		):not(.sf-with-metrics) {
 		margin-bottom: var(--sf-turn-gap);
+	}
+	.sf-main > .sf-under-reply {
+		/* Leave the copy button's entire hit box clear of the following block. */
+		margin-bottom: max(0px, 24px - var(--sf-work-gap));
+	}
+	.sf-main > .sf-with-metrics > .sf-row[data-role='omp.turn.usage'] {
+		align-items: center;
+		padding-top: 0;
+		> .sf-icon[data-role='omp.turn.copy'] {
+			margin-block: 0;
+		}
 	}
 	/* work right under that footer keeps the gap it hangs in: no pulling up to the reply */
 	.sf-main
@@ -731,7 +745,7 @@
 }
 
 @scope (.sf-main) {
-	:scope > .sf:has(+ .sf-col > [data-role='omp.usage.turn']) > [data-role='omp.turn.usage'] {
+	:scope > .sf-with-metrics > [data-role='omp.turn.usage'] {
 		top: calc(100% + 20px);
 	}
 }
@@ -2409,9 +2423,11 @@
 		background: var(--fill-2);
 		font: 13px/20px var(--sans);
 	}
-	/* the answers as a joined track: words on one --l1 track, the chosen one on a flat --l2 plate */
+	/* the answers as a joined track: words on one --l1 track, the chosen one on a flat --l2 plate;
+	   no wider than the card past its 22px indent, so a long note is cut there */
 	.sf-row[data-role='omp.ask.pills'] {
 		align-self: flex-start;
+		max-width: calc(100% - 22px);
 		gap: 0;
 		padding: 2px;
 		border-radius: var(--ctl-r);
@@ -2439,9 +2455,10 @@
 	.sf-row[data-role='omp.ask.pills'] > .sf-button[data-role='omp.ask.pill.more'] {
 		color: var(--t3);
 	}
+	/* gives way before the answer beside it */
 	.sf-text[data-role='omp.ask.fold.note'] {
 		min-width: 0;
-		flex: 0 1 auto;
+		flex: 0 1000 auto;
 		font: 13px/24px var(--sans);
 		color: var(--t3);
 		.sf-t-em {

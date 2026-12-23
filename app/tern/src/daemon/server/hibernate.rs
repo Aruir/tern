@@ -1207,7 +1207,13 @@ impl Daemon {
 
 	/// Pane `pane` as a wake plans it from `meta`, with `screen` and
 	/// `history` from its snapshot.
-	fn wake_state(pane: u64, p: &Pane, meta: &ColdMeta, screen: Bytes, history: Bytes) -> PaneState {
+	pub(super) fn wake_state(
+		pane: u64,
+		p: &Pane,
+		meta: &ColdMeta,
+		screen: Bytes,
+		history: Bytes,
+	) -> PaneState {
 		let mut state = Self::pane_state(pane, p, screen, history);
 		Self::apply_meta(&mut state, meta);
 		state
@@ -1677,6 +1683,8 @@ impl Daemon {
 		self.retire_snapshot(cold.snapshot_path);
 		self.saves.dirty = true;
 		self.saves.resume_dirty = true;
+		// Theme changes passed it by while it was not awake.
+		self.refresh_terminal_themes();
 		self.answered(pane);
 		self.publish_live(pane);
 		self.update_sleep_state(pane);
@@ -1829,6 +1837,7 @@ impl Daemon {
 		cold.kept_shell = kept_shell;
 		cold.kept_shell_started = kept.then_some(shell_started).flatten();
 		p.sleep = Sleep::Hibernated(Box::new(cold));
+		p.attention.slept();
 		self.saves.dirty = true;
 		self.saves.resume_dirty = true;
 		if !kept {
@@ -2277,6 +2286,11 @@ impl Daemon {
 	/// place, its snapshot goes, its windows get its screen and its program
 	/// what was held for it.
 	fn finish_wake(&mut self, pane: u64) {
+		let theme = self
+			.panes
+			.get(&pane)
+			.and_then(|p| self.terminal_theme(pane, &p.window))
+			.copied();
 		let Some(p) = self.panes.get_mut(&pane) else {
 			return;
 		};
@@ -2285,6 +2299,9 @@ impl Daemon {
 		};
 		let WakingPane { hibernated, staging, resume_file, .. } = *w;
 		drop(std::mem::replace(&mut p.term, staging));
+		if let Some(theme) = theme {
+			p.term.respond(|s| s.rebase_theme(theme));
+		}
 		let now = Instant::now();
 		p.open = true;
 		p.exited = None;

@@ -224,6 +224,38 @@ The second report reads “Deploy: Approve?” and inherits Terraform's icon.
 Use `window-focus off` before feeding it to exercise the inbox and system
 notifications.
 
+### Status changes from a shell
+
+`tern events --filter status_changed` prints a JSON line for every running pane
+as it subscribes, then one each time the state of a pane's most urgent record
+changes:
+
+```text
+{"event":"status_changed","pane":7,"state":"working"}
+{"event":"status_changed","pane":7,"state":"waiting_input"}
+{"event":"status_changed","pane":7,"state":"idle","outcome":"done"}
+```
+
+No change is lost between the first lines and the later ones. A script that
+has read its pane's first line knows its state and can send a prompt.
+
+`state` is named as [`tern agents` names it](sessions.md#agent-states):
+
+| Record | `state` | `outcome` |
+| --- | --- | --- |
+| `working` | `working` | |
+| `blocked` | `waiting_input` | |
+| `done` | `idle` | `done` |
+| `error` | `idle` | `error` |
+| `idle`, or none | `idle` | |
+
+`OSC 9;4` progress standing in for a record counts; another record or message in
+the same state, such as a second question, does not. Notifications and prompts
+an agent shows without reporting `blocked` do not count either: `tern agents`
+sees those prompts. A program that exits, or whose pane is closed or put to
+sleep, may leave its last state standing: add `pane_exited`, `pane_closed` and
+`pane_hibernated` to the filter to hear that too.
+
 ## Output and surface replay
 
 | Command | Does |

@@ -931,6 +931,9 @@ pub fn mount(app: &mut Tern) {
 					<button class="icon-btn tn-files-t" title={super::files::toggle_title(files)} aria-label={stencil_i18n::tr!("core.tabbar.files")}
 						aria-pressed={if files { "true" } else { "false" }}
 						on:click={|doc, _| super::defer(doc, |app| Command::Files.run(app))}><i:files/></button>
+					<button class="icon-btn tn-insp-t" title={stencil_i18n::tr!("core.inspector_dock.hide")}
+						aria-label={stencil_i18n::tr!("core.inspector_dock.hide")} aria-pressed="true"
+						on:click={|doc, _| super::defer(doc, |app| Command::AgentInspector.run(app))}><i:dock-right/></button>
 					<button class="icon-btn" title={Command::SplitRight.title()} aria-label={stencil_i18n::tr!("core.tabbar.split_right")}
 						on:click={|doc, _| super::defer(doc, |app| Command::SplitRight.run(app))}><i:split/></button>
 					<button class="icon-btn" title={Command::SplitDown.title()} aria-label={stencil_i18n::tr!("core.tabbar.split_down")}

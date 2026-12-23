@@ -512,7 +512,7 @@
 		}
 	}
 
-	/* a review's line cursor (diff/body.rs .kc): a ring around the row, the line number lit */
+	/* The cursor ring paints above the row; leave its interior clear for code and diff tints. */
 	.gb-surface {
 		.kd-r.kc {
 			&::after {
@@ -521,7 +521,6 @@
 				inset: 0;
 				z-index: 1;
 				pointer-events: none;
-				background: var(--row-cur);
 				box-shadow: var(--row-focus);
 			}
 			.kd-g {
@@ -1292,13 +1291,13 @@
 				color: var(--accent-ink);
 			}
 		}
+		.kd-r:is(.nt, .kd-ap) .kd-nl {
+			display: block;
+			flex: none;
+			width: calc(var(--kd-gw, 44px) * 2 + 20px * var(--tn-zoom, 1));
+		}
 		.kd-r.nt {
 			user-select: text;
-			.kd-nl {
-				display: block;
-				flex: none;
-				width: calc(var(--kd-gw, 44px) * 2 + 20px * var(--tn-zoom, 1));
-			}
 			.kd-nc {
 				flex: 1;
 				min-width: 0;
@@ -1331,8 +1330,56 @@
 				box-shadow: inset 0 0 0 1px var(--l2);
 			}
 		}
-		.kd-view.split .kd-r.nt .kd-nl {
+		.kd-view.split .kd-r:is(.nt, .kd-ap) .kd-nl {
 			width: calc(var(--kd-gw, 44px) + 20px * var(--tn-zoom, 1));
+		}
+		.kd-ap-text {
+			display: flex;
+			align-items: center;
+			flex: 1;
+			min-width: 0;
+			gap: calc(8px * var(--tn-zoom, 1));
+			margin-right: calc(14px * var(--tn-zoom, 1));
+			padding: 0 calc(12px * var(--tn-zoom, 1));
+			border: 0;
+			background: var(--fill-1);
+			color: var(--t1);
+			font: 500 var(--kd-fs, 12px) var(--sans);
+			text-align: left;
+			user-select: none;
+			> .ico {
+				flex: none;
+				width: calc(12px * var(--tn-zoom, 1));
+				height: calc(12px * var(--tn-zoom, 1));
+				color: var(--t2);
+			}
+			&.warn > .ico {
+				color: var(--warn-ink);
+			}
+			&.bad > .ico {
+				color: var(--bad-ink);
+			}
+			&.cont {
+				padding-left: calc(32px * var(--tn-zoom, 1));
+			}
+			&:hover,
+			&:focus-visible {
+				background: var(--fill-3);
+			}
+			> span {
+				min-width: 0;
+				overflow: hidden;
+				text-overflow: ellipsis;
+				white-space: pre;
+			}
+		}
+		.kd-ap-title {
+			font-weight: 600;
+		}
+		.kd-ap-lines {
+			flex: none;
+			color: var(--t2);
+			font-variant-numeric: tabular-nums;
 		}
 		.kd-nt {
 			display: block;

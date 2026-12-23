@@ -24,7 +24,8 @@
 //! estimated work to share, contiguous batches go to dedicated interactive
 //! planning threads ([`Planners`], parked between jobs) while the caller
 //! renders the last batch. Recorders go out in level order regardless of
-//! completion order. Otherwise, and always on wasm32,
+//! completion order. Otherwise, and always on wasm32 and without
+//! [`gpu::Caps::parallel_recording`],
 //! canvases render in turn on the caller's thread. Canvases rendered on the
 //! caller's thread record into one shared recorder, which the root (or
 //! scratch) canvas then continues ([`Rendered::open`]), so a frame without

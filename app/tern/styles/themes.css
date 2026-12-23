@@ -220,6 +220,11 @@
 		}
 	}
 
+	/* code in rendered file views thickens as the files' source does, not as the terminal */
+	.ed-body .md {
+		--tv-thicken: var(--tn-editor-thicken, none);
+	}
+
 	/* Keep the theme's hues, but give names and punctuation a quiet base in files.
    Other code surfaces (command output, chat, notebooks) keep the full palette. */
 	.ed-body > .ed-code {

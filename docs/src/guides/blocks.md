@@ -40,8 +40,8 @@ The service entry implements it with `tern.block.define(id, def)`:
 | Field | Required | Called |
 | --- | --- | --- |
 | `init(cx, args, saved) -> state` | yes | When the block starts, and when it restarts after a reload or a daemon restart |
-| `view(state, cx) -> {main?, dock?, layer?}` | without `ui` | After a handler or `cx:render()` updates the view |
-| `model(state, cx) -> any` | with `ui` | Instead of `view`; returns the bundle's serializable data |
+| `view(state, cx) -> {main?, dock?, layer?}` | without a UI entry | After a handler or `cx:render()` updates the view |
+| `model(state, cx) -> any` | with a UI entry (its `ui`, or `[ui.main]`) | Instead of `view`; returns the bundle's serializable data |
 | `title(state) -> string?` | no | After rendering |
 | `unmount(state, cx)` | no | When the block closes, exits, or moves to a reloaded package |
 | `key(state, key, cx) -> boolean?` | no | For each key press and paste while the pane has focus; return exactly `false` for a key that changed nothing |
@@ -66,7 +66,8 @@ plugin. Every service call has the host's 2 s budget.
 
 Set `service = "host.luau"` and add a `[ui.main]` table with
 `entry = "ui.luau"` to the manifest (a block type with `ui = "<name>"` mounts
-another entry). The service keeps `init`, `event` and `save`, and returns
+another entry; without a `[ui.main]`, a block type that names none keeps
+drawing with `view`). The service keeps `init`, `event` and `save`, and returns
 serializable data from `model` instead of constructing a surface from `view`.
 The entry's `styles` supplies optional CSS confined to its mounts.
 

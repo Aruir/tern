@@ -965,6 +965,64 @@ mod tests {
 	}
 
 	#[test]
+	fn a_command_whose_terminal_stays_open_outlives_its_turn_until_the_terminal_exits() {
+		let mut t = Transcript::new();
+		t.submit("serve it", 0, 1_000);
+		let mut call = bash("s", "bun dev", false);
+		call["_meta"]["terminal_info"] = serde_json::json!({"terminal_id": "s"});
+		apply(&mut t, call, 2_000);
+		apply(
+			&mut t,
+			serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "s", "status": "completed",
+				"_meta": {"terminal_output": {"terminal_id": "s", "data": "Command running in background with ID: b1"}}}),
+			2_500,
+		);
+		t.end_turn(
+			crate::transcript::End::Response(serde_json::json!({"stopReason": "end_turn"})),
+			3_000,
+		);
+		assert_eq!(t.jobs().map(|j| j.id.as_str()).collect::<Vec<_>>(), ["s"]);
+
+		apply(
+			&mut t,
+			serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "s",
+				"_meta": {"terminal_exit": {"terminal_id": "s", "exit_code": null, "signal": null}}}),
+			9_000,
+		);
+		assert_eq!(t.jobs().count(), 0, "an exit without a code still ends it");
+	}
+
+	#[test]
+	fn a_monitor_watch_outlives_its_turn_until_the_agent_goes_away() {
+		let mut t = Transcript::new();
+		t.submit("watch the build", 0, 1_000);
+		apply(
+			&mut t,
+			serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": "m", "title": "Monitor",
+				"kind": "other", "status": "in_progress",
+				"rawInput": {"command": "tail -f build.log", "description": "build progress"},
+				"_meta": {"claudeCode": {"toolName": "Monitor"}}}),
+			2_000,
+		);
+		assert_eq!(t.jobs().count(), 0);
+		apply(
+			&mut t,
+			serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": "m", "status": "completed",
+				"_meta": {"claudeCode": {"toolName": "Monitor"}, "terminal_info": {"terminal_id": "m"}}}),
+			2_100,
+		);
+		t.end_turn(
+			crate::transcript::End::Response(serde_json::json!({"stopReason": "end_turn"})),
+			3_000,
+		);
+		assert_eq!(t.jobs().map(|j| j.id.as_str()).collect::<Vec<_>>(), ["m"]);
+
+		t.agent_gone(9_000);
+		assert_eq!(t.jobs().count(), 0);
+		assert!(!t.tool("m").is_some_and(crate::model::Tool::detached));
+	}
+
+	#[test]
 	fn a_pasted_image_shows_its_thumbnail_and_size_and_removes_from_its_corner() {
 		let mut image = Attachment::new(b"not decodable".to_vec(), "image/png".into());
 		image.upload_preview(|_, _| Some("blob1".into()));

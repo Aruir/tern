@@ -922,6 +922,11 @@ pub struct Caps {
 	pub timestamps:         bool,
 	/// Pipelines build faster in parallel than one after another.
 	pub parallel_pipelines: bool,
+	/// Recorders filled on several threads can be in flight together. False
+	/// where the driver faults on them: canvases then record on the caller,
+	/// and a [background](crate::Gpu::background) handle's submissions never
+	/// overlap the foreground's.
+	pub parallel_recording: bool,
 }
 
 impl Caps {

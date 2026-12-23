@@ -479,6 +479,9 @@ impl App {
 		self.status.settled = Some(settled_of(&end));
 		self.transcript.end_turn(end, now_ms());
 		ui.raw(osc::IDLE);
+		if answered {
+			self.refresh_agy(false);
+		}
 		if self.sign_in.owed {
 			match self.sign_in.offer.take() {
 				Some(err) => self.open_auth_for(&err, auth_need(&err)),

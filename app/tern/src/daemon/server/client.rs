@@ -40,6 +40,8 @@ pub(super) struct Client {
 	pub(super) key:       KeyState,
 	/// What it sees of the panes.
 	pub(super) view:      View,
+	/// Its terminal colors, reported on attachment and appearance changes.
+	pub(super) theme:     Option<Box<stencil_term::Theme>>,
 	/// It follows what the panes ask of their user
 	/// ([`Request::Attention`]).
 	pub(super) attention: bool,
@@ -102,6 +104,14 @@ pub(super) struct KeyState {
 	/// only where the panes it starts begin, before its structure names
 	/// them.
 	pub(super) every:   bool,
+	/// Its user asked for this window or has had its panes on screen
+	/// ([`Request::Viewed`]), rather than a launch attaching it on its own.
+	/// One too old to say ([`wire::VIEWERS_LEVEL`]) counts as viewed: its
+	/// user may be working in it.
+	pub(super) viewed:  bool,
+	/// Who else views its key, as it last heard ([`Reply::Viewers`]);
+	/// `None` while it does not follow that ([`Request::FollowViewers`]).
+	pub(super) viewers: Option<wire::Viewers>,
 }
 
 impl KeyState {
@@ -112,9 +122,8 @@ impl KeyState {
 	}
 
 	/// Whether it is a window of window key `key`: its own, unless it closed
-	/// for good or shows every window. Only such a window keeps the key's
-	/// programs running as another window of it closes for good
-	/// ([`Daemon::close_window`]), and keeps launches from reopening it.
+	/// for good or shows every window. Such a window keeps launches from
+	/// reopening the key.
 	pub(super) fn shows(&self, key: &str) -> bool {
 		!self.closed && !self.every && self.window == key
 	}
@@ -482,6 +491,7 @@ impl Client {
 			offers:             Offers::default(),
 			key:                KeyState::default(),
 			view:               View::default(),
+			theme:              None,
 			attention:          false,
 			#[cfg(hosts)]
 			away:               false,
@@ -606,6 +616,36 @@ impl Client {
 	/// Whether control relay requests can target this connection.
 	pub(super) fn takes_controls(&self) -> bool {
 		self.conn.ready && self.conn.kind == ClientKind::Window && self.offers.controls
+	}
+
+	/// Whether it keeps window key `key`'s programs running as another
+	/// window of the key closes for good ([`Daemon::close_window`]): a
+	/// window of the daemon's own user showing it always, one of another
+	/// machine or a browser tab once its user viewed it
+	/// ([`KeyState::viewed`]).
+	pub(super) fn holds(&self, key: &str) -> bool {
+		self.conn.ready
+			&& self.key.shows(key)
+			&& match self.conn.kind {
+				ClientKind::Window => true,
+				ClientKind::Remote => self.key.viewed,
+				ClientKind::Cli | ClientKind::Tray => false,
+			}
+	}
+
+	/// What another window's user is told it is ([`wire::Viewers`]): who is
+	/// behind it, or nothing for a window of the daemon's own user and for
+	/// a key known by its fingerprint alone.
+	pub(super) fn viewer(&self) -> String {
+		if self.conn.kind == ClientKind::Window {
+			return String::new();
+		}
+		let label = self.conn.identity.label();
+		if label.starts_with("SHA256:") {
+			String::new()
+		} else {
+			label
+		}
 	}
 
 	/// What [`Request::Inspect`] and client events tell about it.

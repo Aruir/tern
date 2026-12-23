@@ -1440,7 +1440,8 @@ impl Session {
 	/// Tells host `host`'s daemon, reached through `client` at protocol
 	/// `level`, what this window does for it: runs its scripts' browser
 	/// ops, hosts its panes' live audio, takes its opens, control lines and
-	/// restarts. Said on joining; the client says it again to each new
+	/// restarts, and hears who else views its sessions, for the question
+	/// closing it asks. Said on joining; the client says it again to each new
 	/// connection a reconnected link reaches (`Shared::reconnected`), whose
 	/// daemon heard none of it, so scripts there would get `no_window`.
 	fn offer(&self, host: HostId, client: &Client, level: u32) {
@@ -1450,6 +1451,10 @@ impl Session {
 		#[cfg(desktop)]
 		if host != LOCAL && level >= crate::daemon::wire::LIVE_AUDIO_LEVEL {
 			client.offer_live_audio();
+		}
+		#[cfg(desktop)]
+		if level >= crate::daemon::wire::VIEWERS_LEVEL {
+			client.follow_viewers();
 		}
 		// Only a view that consumes opens takes them away from the daemon's
 		// structure-edit path; a session alone cannot answer relayed calls.
@@ -1531,6 +1536,14 @@ impl Session {
 		#[cfg(native)]
 		if let Some(given) = &given {
 			self.picked_gone(host, given);
+		}
+		// Its user chose this window of the host, on screen or not.
+		#[cfg(native)]
+		if let Some(h) = self.host(host)
+			&& h.picked.is_some()
+			&& let Some(client) = h.link.client()
+		{
+			client.viewed();
 		}
 		// Its repositories run there, through this connection, when its
 		// daemon runs git sessions (sessions kept from a connection before
@@ -1909,15 +1922,15 @@ impl Session {
 	}
 
 	/// Closes this window for good, not as the app quits: each host's
-	/// daemon ends its sessions there (unless another window mirrors them)
-	/// and forgets them, so no launch reopens them. This machine's daemon
-	/// hears it, then the window's connection there ends (its reader would
-	/// hold it open until the process exits, the window still listed as
-	/// attached); a remote host, which may be out of reach now, through a
-	/// worker that outlives the window ([`Session::close_remote`]). While
-	/// this machine's daemon is being redialled, the redial's worker says
-	/// it there once it reaches one ([`Redial::closed`]). The window
-	/// publishes nothing more.
+	/// daemon ends its sessions there (unless another window holds them:
+	/// [`Session::close_fate`]) and forgets them, so no launch reopens them.
+	/// This machine's daemon hears it, then the window's connection there
+	/// ends (its reader would hold it open until the process exits, the
+	/// window still listed as attached); a remote host, which may be out of
+	/// reach now, through a worker that outlives the window
+	/// ([`Session::close_remote`]). While this machine's daemon is being
+	/// redialled, the redial's worker says it there once it reaches one
+	/// ([`Redial::closed`]). The window publishes nothing more.
 	pub fn close_window(&mut self) {
 		#[cfg(native)]
 		{
@@ -2649,6 +2662,9 @@ impl Session {
 			};
 			let shown = of_host(&order[..shown]).len();
 			client.prioritize_layout(&of_host(order), shown);
+			if shown > 0 {
+				client.viewed();
+			}
 		}
 	}
 
@@ -3353,11 +3369,14 @@ impl Session {
 			(
 				stencil_i18n::tr!("cli.session_attach.lost_the_session_daemon").into_owned(),
 				// A browser tab has no programs of its own to restart.
-				String::from(if cfg!(wasm) {
-					"Reconnecting…"
+				if cfg!(wasm) {
+					String::from("Reconnecting…")
 				} else {
-					"Reconnecting… · press ↵ in a pane to restart it here"
-				}),
+					format!(
+						"Reconnecting… · press {} in a pane to restart it here",
+						crate::view::keymap::chord_label("enter")
+					)
+				},
 			)
 		} else {
 			(
@@ -3871,8 +3890,7 @@ fn rests(pane: &wire::PaneInfo, process: Option<&wire::ProcessInfo>) -> bool {
 	};
 	if front.pid == child.pid {
 		let name = profile::shell_name(&child.name);
-		let shell =
-			matches!(name.as_str(), "powershell" | "cmd") || Program::named(&name) == Program::Shell;
+		let shell = Program::named(&name) == Program::Shell;
 		let command = profile::command_flag(&pane.program);
 		return shell && !pane.args.iter().any(|arg| arg == command);
 	}

@@ -44,6 +44,8 @@ impl From<&Request> for pb::Request {
 			Request::Theme(theme) => Kind::Theme(pb::Theme::from(&**theme)),
 			Request::Focus => Kind::Focus(request::Focus {}),
 			Request::CloseWindow => Kind::CloseWindow(request::CloseWindow {}),
+			Request::FollowViewers => Kind::FollowViewers(request::FollowViewers {}),
+			Request::Viewed => Kind::Viewed(request::Viewed {}),
 			Request::ListDir { id, path, depth, dirs_only } => {
 				let (depth, hidden) = match *depth {
 					Depth::Tree => (request::Depth::Tree, false),
@@ -68,6 +70,7 @@ impl From<&Request> for pb::Request {
 				hour12,
 				fold_lines,
 				no_tray,
+				keep_commands,
 			} => Kind::Surfaces(
 				SurfaceEnv {
 					enabled,
@@ -78,6 +81,7 @@ impl From<&Request> for pb::Request {
 					complete,
 					fold_lines,
 					no_tray,
+					keep_commands,
 				}
 				.into(),
 			),
@@ -375,6 +379,8 @@ impl TryFrom<pb::Request> for Request {
 			Kind::Theme(m) => Self::Theme(Box::new(m.try_into()?)),
 			Kind::Focus(_) => Self::Focus,
 			Kind::CloseWindow(_) => Self::CloseWindow,
+			Kind::FollowViewers(_) => Self::FollowViewers,
+			Kind::Viewed(_) => Self::Viewed,
 			Kind::ListDir(m) => Self::ListDir {
 				id:        m.id,
 				path:      m.path,
@@ -398,6 +404,7 @@ impl TryFrom<pb::Request> for Request {
 					complete,
 					fold_lines,
 					no_tray,
+					keep_commands,
 				} = m.into();
 				Self::Surfaces {
 					enabled,
@@ -408,6 +415,7 @@ impl TryFrom<pb::Request> for Request {
 					hour12,
 					fold_lines,
 					no_tray,
+					keep_commands,
 				}
 			},
 			Kind::SetKeepOpen(m) => Self::SetKeepOpen { pane: m.pane, on: m.on },
@@ -933,6 +941,10 @@ impl From<&Reply> for pb::Reply {
 				error:    error.clone(),
 			}),
 			Reply::Attention(summary) => Kind::Attention(reply::Attention::from(summary)),
+			Reply::Viewers(viewers) => Kind::Viewers(reply::Viewers {
+				keeping: viewers.keeping.clone(),
+				losing:  viewers.losing.clone(),
+			}),
 			Reply::Shutdown { id, outcome } => {
 				Kind::Shutdown(reply::Shutdown { id: *id, outcome: Some(outcome.into()) })
 			},
@@ -1187,6 +1199,7 @@ impl TryFrom<pb::Reply> for Reply {
 			Kind::Panes(m) => Self::Panes { epoch: m.epoch, panes: m.panes },
 			Kind::HostSettings(m) => Self::HostSettings { settings: m.settings, error: m.error },
 			Kind::Attention(m) => Self::Attention(m.try_into()?),
+			Kind::Viewers(m) => Self::Viewers(Viewers { keeping: m.keeping, losing: m.losing }),
 			// An outcome this build does not know is a newer daemon's.
 			Kind::Shutdown(m) => {
 				Self::Shutdown { id: m.id, outcome: m.outcome.ok_or(DecodeError::Unknown)?.into() }

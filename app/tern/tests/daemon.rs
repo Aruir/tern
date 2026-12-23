@@ -1031,7 +1031,7 @@ exec sleep 30
 }
 
 #[test]
-fn osc7577_resumes_program_with_exact_argv_and_cwd_and_respects_clear_and_missing_cwd() {
+fn osc7577_resumes_program_with_exact_argv_and_cwd_once_that_is_there_and_respects_clear() {
 	let shell = if Path::new("/bin/zsh").exists() {
 		"/bin/zsh"
 	} else {
@@ -1089,10 +1089,9 @@ exec sleep 30
 		pane(p_ok, &helper_s, &["set", out_ok.to_str().unwrap(), work_ok.to_str().unwrap()]),
 		Config::default(),
 	);
-	let _b = client.spawn(
-		pane(p_gone, &helper_s, &["set", out_gone.to_str().unwrap(), work_gone.to_str().unwrap()]),
-		Config::default(),
-	);
+	// An agent pane: its own shell stands in while the folder is missing.
+	let command = format!("{helper_s} set {} {}", out_gone.display(), work_gone.display());
+	let _b = client.spawn(pane(p_gone, shell, &["-l", "-c", &command]), Config::default());
 	let _c = client.spawn(
 		pane(p_clear, &helper_s, &["clear", out_clear.to_str().unwrap(), work_ok.to_str().unwrap()]),
 		Config::default(),
@@ -1119,6 +1118,15 @@ exec sleep 30
 	assert_eq!(lines[3], "ARG=<a; echo PWNED>");
 	thread::sleep(Duration::from_millis(300));
 	assert!(!out_gone.exists(), "missing explicit cwd must not resume");
+	// The explicit cwd is back (a drive mounted late): the program resumes
+	// there.
+	std::fs::create_dir(&work_gone).expect("work_gone back");
+	let got = eventually("the late resume's output", || std::fs::read_to_string(&out_gone).ok());
+	let pwd = got.lines().next().and_then(|l| l.strip_prefix("PWD="));
+	assert_eq!(
+		std::fs::canonicalize(pwd.expect("its directory")).expect("canonical"),
+		std::fs::canonicalize(&work_gone).expect("canonical")
+	);
 	assert!(!out_clear.exists(), "cleared record must not resume");
 	let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1769,6 +1777,18 @@ fn a_setting_turned_off_keeps_its_variable_out_of_new_panes() {
 	capture_until(&window, id + 1, "lenses without completion", |t| {
 		t.contains("lens[1] complete[]")
 	});
+	let _ = std::fs::remove_dir_all(&config);
+}
+
+#[test]
+fn a_pane_names_the_lenses_turned_off_to_its_shell() {
+	let config = settings_dir("envlensoff", r#"{"lenses_disabled": ["git.log", "git.diff"]}"#);
+	let d = daemon_with("envlensoff", &[("TERN_CONFIG_DIR", config.to_str().expect("UTF-8"))]);
+	let (script, welcome) = connect_cli(&d.socket);
+	let id = welcome.ids + 1;
+	let print = "echo \"off[$TERN_LENSES_OFF]\"; sleep 30";
+	script.start(pane(id, "/bin/sh", &["-c", print]));
+	capture_until(&script, id, "the lenses turned off", |t| t.contains("off[git.log git.diff]"));
 	let _ = std::fs::remove_dir_all(&config);
 }
 

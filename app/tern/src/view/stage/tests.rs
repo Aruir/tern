@@ -14,6 +14,8 @@ use crate::{
 	settings::Settings,
 };
 
+mod folds;
+
 /// A frame at `t` ms, as a window draws it; whether it asks for another.
 fn frame_at(app: &mut Tern, t: f64) -> bool {
 	let ticked = stencil_window::Doc::tick(app, t);
@@ -991,6 +993,93 @@ fn capture_terminal(
 	term.respond(|_| {});
 	rx.drain().for_each(drop);
 	(term, rx)
+}
+
+/// Send pressed while the link to a remote chat is lost reaches the agent
+/// once, when the link is back; a confirmation pressed meanwhile never does.
+#[test]
+fn send_pressed_while_the_link_is_lost_goes_once_when_it_is_back() {
+	use std::sync::{
+		Arc,
+		atomic::{AtomicBool, Ordering},
+	};
+
+	/// A link that is lost while its flag is set.
+	struct Lossy(flume::Sender<Vec<u8>>, Arc<AtomicBool>);
+	impl stencil_term::Link for Lossy {
+		fn write(&mut self, bytes: &[u8]) {
+			self.0.send(bytes.to_vec()).unwrap();
+		}
+
+		fn holds_input(&self) -> bool {
+			self.1.load(Ordering::Relaxed)
+		}
+
+		fn resize(&mut self, _: u16, _: u16, _: u16, _: u16) {}
+
+		fn paste(&mut self, _: &str, _: Vec<(String, Vec<u8>)>) {}
+
+		fn exit_status(&mut self) -> Option<i32> {
+			None
+		}
+
+		fn clear(&mut self) {}
+	}
+
+	let mut app = Tern::new(Session::new(Settings::default(), std::env::temp_dir(), true));
+	app.ui.set_viewport(1280.0, 800.0, 1.0);
+	let pane = app.session.focus_id().unwrap();
+	let mut screen = chat_screen(1);
+	let frame = serde_json::json!({"sf": "s1", "s": 2, "ops": [
+		["set", "ed", {"text": "hello"}],
+		["add", "send", "composer", null, {"id": "send", "k": "kbd", "p": {
+			"role": "omp.composer.send", "keys": ["enter"], "actions": {"click": "send"},
+		}}],
+		["add", "allow", "dock", null, {"id": "allow", "k": "button", "p": {
+			"role": "test.allow", "text": "Allow", "actions": {"click": "allow"},
+		}}],
+	]});
+	screen.feed(format!("\x1b_tsp;f;{frame}\x1b\\").as_bytes());
+	let (tx, rx) = flume::unbounded();
+	let lost = Arc::new(AtomicBool::new(false));
+	app.session.pane_mut(pane).unwrap().term = Some(stencil_term::Terminal::remote(
+		screen,
+		Lossy(tx, Arc::clone(&lost)),
+		&stencil_term::Inbox::new(),
+	));
+	app.render();
+	frame_at(&mut app, 0.0);
+	deliver(&mut app);
+	let actions = || {
+		let bytes: Vec<u8> = rx.drain().flatten().collect();
+		captured_events(&bytes)
+			.into_iter()
+			.filter(|event| event["ev"] == "action")
+			.map(|event| event["id"].as_str().unwrap().to_owned())
+			.collect::<Vec<_>>()
+	};
+	assert!(actions().is_empty());
+
+	lost.store(true, Ordering::Relaxed);
+	let mut t = 100.0;
+	for role in ["omp.composer.send", "test.allow", "omp.composer.send"] {
+		let node = app.ui.query_all(&format!("[data-role='{role}']")).unwrap()[0];
+		assert!(app.ui.click(node));
+		app.stage.reclaim_terms(&mut app.session);
+		deliver(&mut app);
+		app.render();
+		frame_at(&mut app, t);
+		t += 100.0;
+	}
+	assert!(actions().is_empty(), "nothing goes while the link is lost");
+
+	lost.store(false, Ordering::Relaxed);
+	for _ in 0..2 {
+		app.render();
+		frame_at(&mut app, t);
+		t += 100.0;
+	}
+	assert_eq!(actions(), ["send"]);
 }
 
 fn captured_events(bytes: &[u8]) -> Vec<serde_json::Value> {
@@ -2024,4 +2113,17 @@ fn desktop_termlinks_sync_does_not_touch_dom_without_phone_marks() {
 	let gen_before = app.ui.generation();
 	super::super::termlinks::sync(&mut app);
 	assert_eq!(app.ui.generation(), gen_before);
+}
+
+#[test]
+fn grid_style_wires_windows_right_click_setting() {
+	let paste = Settings::default();
+	assert_eq!(
+		GridStyle::of(&paste, false).options.right_click,
+		stencil_termview::RightClick::Paste
+	);
+
+	let menu =
+		Settings { right_click: crate::settings::RightClick::ContextMenu, ..Settings::default() };
+	assert_eq!(GridStyle::of(&menu, false).options.right_click, stencil_termview::RightClick::Menu);
 }

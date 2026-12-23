@@ -1320,7 +1320,7 @@ fn draw_scopes(
 				} else {
 					reason.clone()
 				};
-				Some(format!("{reason}  ⏎"))
+				Some(format!("{reason}  {}", stencil_kit::named_chord(&["enter"])))
 			},
 			None if rail => Some(format!("{plain}{}", scope.count_text())),
 			None => None,

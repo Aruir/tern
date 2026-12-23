@@ -1394,6 +1394,9 @@ impl<'s, 'a> Scanner<'s, 'a> {
 	/// boundary (start, whitespace, `*`, `_`, `~`, `(`), trimmed of trailing
 	/// punctuation and quotes, unbalanced `)` and an entity-like `&name;`.
 	/// Inside link text it ends before `]`, so the enclosing link still closes.
+	///
+	/// Unlike GFM, it also ends before an unbalanced `)` that non-ASCII text
+	/// follows: Korean attaches particles to it (`PR(https://x/1)은`).
 	fn bare_url(&mut self, pos: usize) -> Option<usize> {
 		let b = &self.s.as_bytes()[pos..];
 		let www = starts_with_ci(b, "www.");
@@ -1414,8 +1417,27 @@ impl<'s, 'a> Scanner<'s, 'a> {
 		}
 		let rest = &self.s[pos..];
 		let in_brackets = !self.brackets.is_empty();
+		// One pass, so unspaced text with many URLs stays linear. The trim
+		// below drops the unbalanced `)` it stops after.
+		let mut depth = 0usize;
+		let mut unbalanced = false;
 		let mut end = rest
-			.find(|c: char| c.is_whitespace() || c == '<' || (in_brackets && c == ']'))
+			.find(|c: char| {
+				if c.is_whitespace()
+					|| c == '<'
+					|| (in_brackets && c == ']')
+					|| (unbalanced && !c.is_ascii())
+				{
+					return true;
+				}
+				unbalanced = c == ')' && depth == 0;
+				match c {
+					'(' => depth += 1,
+					')' => depth = depth.saturating_sub(1),
+					_ => {},
+				}
+				false
+			})
 			.unwrap_or(rest.len());
 		let opens = xutf::UnitSet::new(b"(").count::<xutf::Utf8>(&rest.as_bytes()[..end]);
 		let mut closes = xutf::UnitSet::new(b")").count::<xutf::Utf8>(&rest.as_bytes()[..end]);

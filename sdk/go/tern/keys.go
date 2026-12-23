@@ -276,6 +276,13 @@ func (d *KeyDecoder) csi(b []byte, flush bool) (Key, int, bool) {
 			d.paste = true
 			return Key{}, n, false
 		}
+		if code == 27 {
+			if len(fields) < 3 {
+				return Key{}, n, false
+			}
+			key, ok := otherKey(num(2), num(1))
+			return key, n, ok
+		}
 		name, ok := tildeKeys[code]
 		return mods(Key{Name: name}, num(1)), n, ok
 	case final == 'Z':
@@ -374,4 +381,42 @@ func mods(k Key, m int) Key {
 	k.Ctrl = k.Ctrl || bits&4 != 0
 	k.Meta = k.Meta || bits&8 != 0 || bits&32 != 0
 	return k
+}
+
+// otherKey decodes the key code of a modifyOtherKeys sequence
+// (CSI 27;mods;code ~, sent when modifyOtherKeys is on and kitty keys are off).
+func otherKey(code, m int) (Key, bool) {
+	if code < 0 || code > utf8.MaxRune || !utf8.ValidRune(rune(code)) {
+		return Key{}, false
+	}
+	switch code {
+	case 27:
+		return mods(Key{Name: "escape"}, m), true
+	case 13:
+		return mods(Key{Name: "enter"}, m), true
+	case 9:
+		return mods(Key{Name: "tab"}, m), true
+	case 8, 127:
+		return mods(Key{Name: "backspace"}, m), true
+	case 32:
+		k := mods(Key{Name: "space"}, m)
+		if !k.Ctrl && !k.Alt && !k.Meta {
+			k.Text = " "
+		}
+		return k, true
+	}
+	if code < 32 || (code >= 0x7f && code < 0xa0) || (code >= 57344 && code <= 63743) {
+		return Key{}, false
+	}
+	r := rune(code)
+	lower := unicode.ToLower(r)
+	k := mods(Key{Name: string(lower), Shift: r != lower}, m)
+	if !k.Ctrl && !k.Alt && !k.Meta {
+		if k.Shift {
+			k.Text = string(unicode.ToUpper(r))
+		} else {
+			k.Text = string(r)
+		}
+	}
+	return k, true
 }

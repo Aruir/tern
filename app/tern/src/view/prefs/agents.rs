@@ -596,6 +596,16 @@ fn acp_chats(doc: &mut Document, prefs: kit::Prefs, model: &mut TernPrefsModel) 
 		|s| s.agents.show_claude_thinking,
 		|s, v| s.agents.show_claude_thinking = v,
 	);
+	switch(
+		doc,
+		prefs,
+		model,
+		sec,
+		&stencil_i18n::tr!("prefs.agents.show_whats_new"),
+		&stencil_i18n::tr!("prefs.agents.the_first_new_chat_shows_the_release_notes"),
+		|s| s.agents.whats_new,
+		|s, v| s.agents.whats_new = v,
+	);
 	let builtins: Vec<Agent> = model
 		.agents_list
 		.iter()

@@ -105,7 +105,7 @@ use wayland_protocols_wlr::layer_shell::v1::client::{
 	zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
 
-use super::{Conn, frame::StripOf};
+use super::{Conn, TextInputState, frame::StripOf};
 #[cfg(feature = "webview")]
 use crate::linux::{
 	shared::Touch,
@@ -633,6 +633,7 @@ impl Dispatch<WlSeat, ()> for State {
 					.text_input
 					.as_ref()
 					.map(|manager| manager.get_text_input(wl_seat, qh, ()));
+				seat.text_state.set(TextInputState::default());
 				if let Some(manager) = &globals.data {
 					*seat.device.borrow_mut() = Some(manager.get_data_device(wl_seat, qh, ()));
 				}
@@ -643,6 +644,7 @@ impl Dispatch<WlSeat, ()> for State {
 				if let Some(text) = seat.text.borrow_mut().take() {
 					text.destroy();
 					seat.ime.take();
+					seat.text_state.set(TextInputState::default());
 					#[cfg(feature = "webview")]
 					seat.web_input.set(None);
 				}
@@ -650,6 +652,7 @@ impl Dispatch<WlSeat, ()> for State {
 					keyboard.release();
 				}
 				state.shared.seat.keyboard_focus.set(None);
+				state.shared.seat.text_focus.set(None);
 				state.shared.seat.repeat.set(None);
 			}
 		}
@@ -1014,6 +1017,12 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 		let seat = &state.shared.seat;
 		match event {
 			zwp_text_input_v3::Event::Enter { surface } => {
+				// A new focus starts disabled: its first sync enables.
+				seat.text_focus.set(None);
+				state.wl.seat.ime.take();
+				state.wl.seat.clear_native_text_input();
+				#[cfg(feature = "webview")]
+				state.wl.seat.web_input.set(None);
 				if let Some(win) = state.window_of(&surface) {
 					seat.text_focus.set(Some(win.id));
 					win.sync_text_input();
@@ -1022,6 +1031,7 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 			zwp_text_input_v3::Event::Leave { .. } => {
 				seat.text_focus.set(None);
 				state.wl.seat.ime.take();
+				state.wl.seat.clear_native_text_input();
 				#[cfg(feature = "webview")]
 				state.wl.seat.web_input.set(None);
 				// The protocol asks for disable once the surface has no input
@@ -1030,7 +1040,7 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 				// turns enabled, so without it the next enter's enable
 				// changes nothing and fcitx5 never gets the focus back.
 				input.disable();
-				input.commit();
+				state.wl.seat.commit_text_input(input);
 			},
 			zwp_text_input_v3::Event::PreeditString { text, cursor_begin, cursor_end } => {
 				state.wl.seat.ime.borrow_mut().preedit =
@@ -1043,13 +1053,16 @@ impl Dispatch<ZwpTextInputV3, ()> for State {
 			zwp_text_input_v3::Event::DeleteSurroundingText { before_length, after_length } => {
 				state.wl.seat.ime.borrow_mut().delete = Some((before_length, after_length));
 			},
-			zwp_text_input_v3::Event::Done { .. } => {
+			zwp_text_input_v3::Event::Done { serial } => {
 				let ime = std::mem::take(&mut *state.wl.seat.ime.borrow_mut());
 				if let Some(win) = seat.text_focus.get().and_then(|id| state.window(id)) {
 					#[cfg(feature = "webview")]
 					if win.webviews.keyed() || state.wl.seat.web_input.get().is_some() {
 						win.webviews
 							.ime_done(&win, state.wl.seat.web_input.get(), ime);
+						return;
+					}
+					if !state.wl.seat.text_state.get().accepts_done(serial) {
 						return;
 					}
 					win.ime_done(ime.preedit, ime.commit);

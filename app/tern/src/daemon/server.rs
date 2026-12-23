@@ -36,7 +36,8 @@
 //! mirrors that window. A window showing every window (`every`: a phone)
 //! sees every window key's panes and their structures together
 //! ([`every`]).
-//! A window closed for good ends its key's panes ([`Request::CloseWindow`]);
+//! A window closed for good ends its key's panes unless another window
+//! holds the key ([`Request::CloseWindow`], [`Client::holds`]);
 //! a launch's first window, its key's structure gone so, takes a kept
 //! window's key instead ([`Daemon::kept_for_first`]). The first window of a
 //! launch or of a restart's replacement hears the keys whose structure no
@@ -113,8 +114,8 @@ use crate::{
 };
 
 /// What panes learn before a window says ([`Request::Surfaces`]):
-/// `settings`' native surfaces, command lenses, native completion and
-/// output folding, in the dark, on a 24-hour clock.
+/// `settings`' native surfaces, command lenses, native completion, output
+/// folding and command blocks, in the dark, on a 24-hour clock.
 const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 	SurfaceEnv {
 		enabled:       settings.native_surfaces,
@@ -125,6 +126,7 @@ const fn surfaces_of(settings: &Settings) -> SurfaceEnv {
 		complete:      settings.native_completion,
 		fold_lines:    NonZeroU32::new(settings.fold_output_lines),
 		no_tray:       !settings.agents_tray,
+		keep_commands: settings.command_blocks,
 	}
 }
 
@@ -1100,6 +1102,7 @@ impl Daemon {
 				checkouts:  stencil_hash::HashMap::default(),
 				every:      0,
 				order:      Vec::new(),
+				showing:    stencil_hash::HashMap::default(),
 			},
 			defaults: ScreenDefaults {
 				looks:     Looks { surfaces: surfaces_of(&Settings::default()), ..Looks::default() },
@@ -2312,11 +2315,11 @@ impl Daemon {
 				if let Some(hub) = &self.hubs.canvases {
 					hub.leave(id);
 				}
+				let mut window_left = false;
 				let mut legacy_left = false;
 				if let Some(mut client) = self.clients.remove(&id) {
-					legacy_left = client.conn.ready
-						&& client.conn.kind.is_window()
-						&& client.conn.version < wire::HIBERNATE_LEVEL;
+					window_left = client.conn.ready && client.conn.kind.is_window();
+					legacy_left = window_left && client.conn.version < wire::HIBERNATE_LEVEL;
 					#[cfg(hosts)]
 					if let Some(rt) = &self.hubs.plugins {
 						rt.ui_disconnect(id);
@@ -2337,6 +2340,9 @@ impl Daemon {
 						&& !self.shows(&client.key.window)
 					{
 						self.windows.dropped.insert(client.key.window.clone());
+					}
+					if !client.key.every {
+						self.retire_revision(&client.key.window);
 					}
 					// One that left without a hello came all the same.
 					self.life.joined |= !client.conn.ready;
@@ -2380,6 +2386,10 @@ impl Daemon {
 				}
 				self.live_left(id);
 				self.sizes_left(id);
+				if window_left {
+					self.refresh_terminal_themes();
+					self.tell_viewers();
+				}
 				for (to, reply) in self.hubs.relay.left(id) {
 					self.send(to, &reply);
 				}
@@ -2511,6 +2521,9 @@ impl Daemon {
 		if let Some(p) = typed.and_then(|pane| self.panes.get_mut(&pane)) {
 			p.attention.answered();
 		}
+		if let Some(p) = attention::acted_in(&request).and_then(|pane| self.panes.get_mut(&pane)) {
+			p.attention.acted(Instant::now());
+		}
 		// Its user, not its view (TSP events, reports), is the pane's last
 		// typist, whose viewer hosts the program's live audio by default.
 		match &request {
@@ -2542,6 +2555,7 @@ impl Daemon {
 				// One too old to say what it shows shows every pane.
 				if kind.is_window() {
 					self.tell_sight();
+					self.tell_viewers();
 				}
 			},
 			Request::Spawn(spawn) => {
@@ -2620,8 +2634,7 @@ impl Daemon {
 			},
 			// A phone or another computer showing this machine's panes
 			// leaves them looking as this machine's own windows say.
-			Request::Theme(_)
-			| Request::Scrollback { .. }
+			Request::Scrollback { .. }
 			| Request::Lenses { .. }
 			| Request::NativePrompt(_)
 			| Request::Surfaces { .. }
@@ -2632,12 +2645,24 @@ impl Daemon {
 				tracing::debug!(client = from, "network window's look ignored");
 			},
 			Request::Theme(theme) => {
-				self.defaults.looks.theme = *theme;
-				self.saves.dirty = true;
-				for pane in self.panes.values_mut() {
-					pane
-						.term
-						.respond(|s| s.set_theme(self.defaults.looks.theme));
+				let owns_defaults = self.sets_looks(from);
+				if let Some(client) = self.clients.get_mut(&from)
+					&& client.conn.kind.is_window()
+					&& !client.key.closed
+				{
+					if owns_defaults && self.defaults.looks.theme != *theme {
+						self.defaults.looks.theme = *theme;
+						self.saves.dirty = true;
+					}
+					// A window whose own colors changed dropped its screens' program
+					// overrides (`Session::set_colors`); one attaching did not.
+					let recolored = client.theme.as_ref().is_some_and(|old| *old != theme);
+					client.theme = Some(theme);
+					if recolored {
+						self.apply_terminal_themes(stencil_term::Screen::set_theme);
+					} else {
+						self.refresh_terminal_themes();
+					}
 				}
 			},
 			Request::Scrollback { lines } => {
@@ -2676,6 +2701,7 @@ impl Daemon {
 				hour12,
 				fold_lines,
 				no_tray,
+				keep_commands,
 			} => {
 				let surfaces = SurfaceEnv {
 					enabled,
@@ -2686,6 +2712,7 @@ impl Daemon {
 					complete,
 					fold_lines,
 					no_tray,
+					keep_commands,
 				};
 				self.saves.dirty |= !self.defaults.told || surfaces != self.defaults.looks.surfaces;
 				self.defaults.looks.surfaces = surfaces;
@@ -2693,14 +2720,30 @@ impl Daemon {
 				self.apply_screen_env();
 			},
 			Request::CloseWindow => self.close_window(from),
+			Request::FollowViewers => {
+				if let Some(client) = self.clients.get_mut(&from) {
+					client.key.viewers.get_or_insert_default();
+				}
+				self.tell_viewers();
+			},
+			Request::Viewed => {
+				if let Some(client) = self.clients.get_mut(&from) {
+					client.key.viewed = true;
+				}
+				self.tell_viewers();
+			},
 			Request::Focus => {
-				self.windows.focused = Some(from);
+				let changed = self.windows.focused.replace(from) != Some(from);
 				let Some(client) = self.clients.get(&from) else {
 					return;
 				};
+				let window = client.conn.kind.is_window();
 				// One showing every window may not hold every key it sized.
 				if client.key.every || self.windows.sizing.get(&client.key.window) != Some(&from) {
 					self.take_sizes(from);
+				}
+				if changed && window {
+					self.refresh_terminal_themes();
 				}
 			},
 			Request::Stop => {
@@ -2755,7 +2798,9 @@ impl Daemon {
 			// which panes somebody looks at.
 			Request::Shown { panes } => {
 				let mut wake = Vec::new();
+				let mut every = false;
 				if let Some(client) = self.clients.get_mut(&from) {
+					every = client.key.every;
 					client.view.shown = panes;
 					client.view.said = true;
 					for &pane in &client.view.shown {
@@ -2769,7 +2814,11 @@ impl Daemon {
 						}
 					}
 				}
+				self.refresh_terminal_themes();
 				self.tell_sight();
+				if every {
+					self.tell_viewers();
+				}
 				self.live_shown();
 				for pane in wake {
 					let _ = self.wake(pane);
@@ -2914,6 +2963,16 @@ impl Daemon {
 			Request::Subscribe { events } => {
 				if let Some(client) = self.clients.get_mut(&from) {
 					client.events = events;
+				}
+				// How the panes stand goes first, so no change falls between
+				// asking for it and subscribing.
+				if events.contains(Events::STATUS_CHANGED) {
+					for (&pane, p) in &self.panes {
+						if p.exited.is_none() && p.shadow.is_none() {
+							let state = p.attention.status();
+							self.send(from, &Reply::Event(Event::StatusChanged { pane, state }));
+						}
+					}
 				}
 			},
 			Request::Wait { id, pane, until } => {
@@ -3091,7 +3150,7 @@ impl Daemon {
 		}
 		let key = &client.key;
 		let (layout, revision) = if key.every {
-			(self.every_layout(), self.windows.every)
+			(self.every_layout(Some(&client.conn.identity.actor())), self.windows.every)
 		} else {
 			(self.windows.layouts.get(&key.window).cloned(), self.revision_of(&key.window))
 		};
@@ -3309,7 +3368,7 @@ impl Daemon {
 		}
 		let layout = if key.every {
 			key.known = self.windows.every;
-			self.every_layout()
+			self.every_layout(Some(&identity.as_ref().unwrap_or(&self.local).actor()))
 		} else {
 			let first = self.opens_kept(id, &key.window, fresh);
 			if let Some(kept) = self.kept_for_first(&key.window, fresh, kind) {
@@ -3359,6 +3418,7 @@ impl Daemon {
 		client.key.window = key.window;
 		client.key.every = key.every;
 		client.key.known = key.known;
+		client.key.viewed = version < wire::VIEWERS_LEVEL;
 		// Shown again, its sessions are no launch's to take.
 		if client.conn.kind.is_window() && !client.key.every {
 			self.windows.dropped.remove(&client.key.window);
@@ -4170,6 +4230,7 @@ impl Daemon {
 		];
 		env.extend(crate::settings::pane_vars(
 			self.defaults.looks.surfaces.lenses,
+			&self.defaults.lenses.off(),
 			self.defaults.looks.surfaces.complete,
 		));
 		// A host preference: this machine's own switch.
@@ -4215,9 +4276,9 @@ impl Daemon {
 			cols:              spawn.cols,
 			rows:              spawn.rows,
 			config:            profile::daemon_config(
-				spawn
-					.theme
-					.as_deref()
+				self
+					.terminal_theme(spawn.pane, window)
+					.or(spawn.theme.as_deref())
 					.copied()
 					.unwrap_or(self.defaults.looks.theme),
 				self.defaults.looks.scrollback,
@@ -4278,6 +4339,8 @@ const fn request_kind(request: &Request) -> &'static str {
 		Request::Theme(_) => "theme",
 		Request::Focus => "focus",
 		Request::CloseWindow => "close_window",
+		Request::FollowViewers => "follow_viewers",
+		Request::Viewed => "viewed",
 		Request::ListDir { .. } => "list_dir",
 		Request::CancelList { .. } => "cancel_list",
 		Request::Whoami { .. } => "whoami",
@@ -4432,7 +4495,7 @@ fn login_shell(settings: &Settings, args: &[String]) -> (String, Vec<String>) {
 /// (clipboard reads, permissions and file transfers are refused, as windows
 /// do), follows the omp it runs ([`Pane::omp`]) and the command its shell
 /// runs ([`Pane::running`]), and returns what subscribers hear of the rest
-/// (title, directory, bell), what the plugins' hooks hear (commands,
+/// (title, directory, bell, status), what the plugins' hooks hear (commands,
 /// title, directory) and what the prompt engine observes: when the
 /// directory changed or the shell reported its state, the last state
 /// reported and whether a new prompt came ([`Observed`]). What the program
@@ -4534,7 +4597,9 @@ fn answer(id: u64, pane: &mut Pane) -> (Vec<Event>, Vec<Hook>, Observed, bool, b
 			},
 			ShellEvent::Bell => heard.push(Event::Bell { pane: id }),
 			ShellEvent::Status(update) => {
-				pane.attention.reported(update);
+				if let Some(state) = pane.attention.reported(update) {
+					heard.push(Event::StatusChanged { pane: id, state });
+				}
 				asked = true;
 			},
 			ShellEvent::Notification(notification) => {

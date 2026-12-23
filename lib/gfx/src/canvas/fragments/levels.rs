@@ -749,7 +749,7 @@ impl Fragments {
 		out: &mut Rendered,
 	) -> bool {
 		let Self { map, planners, scheduling, .. } = self;
-		if readers.is_empty() || planners.lanes == 0 {
+		if readers.is_empty() || planners.lanes == 0 || !device.caps().parallel_recording {
 			return false;
 		}
 		// Only measured independent root work counts toward the caller's

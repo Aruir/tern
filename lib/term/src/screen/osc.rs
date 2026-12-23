@@ -578,6 +578,7 @@ impl Screen {
 						|| (String::new(), None),
 						|params| command_lines(&String::from_utf8_lossy(params)),
 					);
+				self.prompt_bar_command_line(&cmdline);
 				tracing::debug!("shell command started");
 				self.shell.command_running = true;
 				self.shell.command_line.clone_from(&cmdline);

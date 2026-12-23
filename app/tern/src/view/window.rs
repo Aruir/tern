@@ -1553,13 +1553,7 @@ impl Doc for Tern {
 		// in `services::install`.
 		#[cfg(desktop)]
 		{
-			super::account::attach(self, bus.waker(Capability::Account));
-			super::update::start(self, bus.waker(Capability::Update));
-			if let Some(access) = super::account::access(self) {
-				crate::report::start(access.clone());
-				crate::crash::start(access);
-			}
-			super::managed::start(self, &bus.waker(Capability::Managed));
+			super::windows::carry(self);
 			super::cloud::attach(self, bus.waker(Capability::Cloud));
 		}
 		super::carly::set_wake(self, bus.waker(Capability::Carly));
@@ -1837,6 +1831,8 @@ impl Doc for Tern {
 		super::inbox::sync_sight(self);
 		super::canvas::tick(self);
 		super::annotate::follow(self);
+		#[cfg(desktop)]
+		super::background::tick(self);
 		// An occlusion change is an app-frame cause even if no DOM changed.
 		super::procs::tick(self);
 		#[cfg(native)]

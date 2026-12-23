@@ -115,6 +115,7 @@ impl Screen {
 			term:    Some(self.term_colors()),
 			shell:   self.shell.bars.expected.clone(),
 			columns: None,
+			command: None,
 		};
 		let bar = Arc::new(PromptBar::tern(Arc::new(inputs)));
 		let bar = bar.shows().then_some(bar);

@@ -332,7 +332,7 @@ impl Host {
 	pub fn set_text_input(&mut self, input: Option<&TextInput>) {
 		self
 			.win
-			.set_text_input(input.map(|input| input.caret.as_drect()));
+			.set_text_input(input.map(|input| (input.element, input.caret.as_drect())));
 	}
 
 	/// Always `false`: the input method reads no field

@@ -1,0 +1,451 @@
+[disasm.action]
+en = "Action"
+tr = "İşlem"
+
+[disasm.actions_and_menus]
+en = "Actions and menus"
+tr = "İşlemler ve menüler"
+
+[disasm.actions_menus]
+en = "Actions & menus"
+tr = "İşlemler ve menüler"
+
+[disasm.add_bookmark]
+en = "Add bookmark"
+tr = "Yer imi ekle"
+
+[disasm.add_or_edit_bookmark_at_current_address_alt_m]
+en = "Add or edit bookmark at current address ({shortcut})"
+tr = "Geçerli adrese yer imi ekle veya düzenle ({shortcut})"
+
+[disasm.address]
+en = "Address"
+tr = "Adres"
+
+[disasm.all]
+en = "All"
+tr = "Tümü"
+
+[disasm.apply_to_file]
+en = "Apply to File…"
+tr = "Dosyaya uygula…"
+
+[disasm.back]
+en = "Back"
+tr = "Geri"
+
+[disasm.bookmark]
+en = "Bookmark…"
+tr = "Yer imi ekle…"
+
+[disasm.bookmark_position]
+en = "Bookmark position…"
+tr = "Konumu yer imlerine ekle…"
+
+[disasm.calculator]
+en = "Calculator…"
+tr = "Hesap makinesi…"
+
+[disasm.clear]
+en = "Clear"
+tr = "Temizle"
+
+[disasm.clear_active_drawer_tab]
+en = "Clear active drawer tab"
+tr = "Alt paneldeki etkin sekmeyi temizle"
+
+[disasm.clear_all_highlights]
+en = "Clear all highlights"
+tr = "Tüm vurguları temizle"
+
+[disasm.click_to_copy]
+en = "Click to copy"
+tr = "Kopyalamak için tıklayın"
+
+[disasm.close_drawer]
+en = "Close drawer"
+tr = "Alt paneli kapat"
+
+[disasm.close_drawer_j]
+en = "Close drawer ({shortcut})"
+tr = "Alt paneli kapat ({shortcut})"
+
+[disasm.close_inspector]
+en = "Close Inspector"
+tr = "Denetçiyi kapat"
+
+[disasm.close_inspector_shortcut]
+en = "Close Inspector (])"
+tr = "Denetçiyi kapat (])"
+
+[disasm.close_split_view]
+en = "Close split view"
+tr = "Bölünmüş görünümü kapat"
+
+[disasm.comment]
+en = "Comment"
+tr = "Yorum"
+
+[disasm.copy_line]
+en = "Copy line"
+tr = "Satırı kopyala"
+
+[disasm.cycle_sidebar_full_rail_hidden]
+en = "Cycle sidebar: Full / Rail / Hidden ([)"
+tr = "Kenar çubuğu: Tam / Dar / Gizli ([)"
+
+[disasm.cycle_sidebar_visibility]
+en = "Cycle sidebar visibility"
+tr = "Kenar çubuğu görünümünü değiştir"
+
+[disasm.disassembler_drawer]
+en = "Disassembler Drawer"
+tr = "Disassembler alt paneli"
+
+[disasm.disassembler_toolbar]
+en = "Disassembler toolbar"
+tr = "Disassembler araç çubuğu"
+
+[disasm.double_click_to_edit_comment]
+en = "Double-click to edit comment (;)"
+tr = "Yorumu düzenlemek için çift tıklayın (;)"
+
+[disasm.edit]
+en = "Edit"
+tr = "Düzenle"
+
+[disasm.edit_bookmark_note]
+en = "Edit bookmark note"
+tr = "Yer imi notunu düzenle"
+
+[disasm.edit_comment]
+en = "Edit comment (;)"
+tr = "Yorumu düzenle (;)"
+
+[disasm.export]
+en = "Export"
+tr = "Dışa aktar"
+
+[disasm.expression_calculator]
+en = "Expression calculator"
+tr = "İfade hesaplayıcısı"
+
+[disasm.fetch_next_page]
+en = "Fetch next page"
+tr = "Sonraki sayfayı yükle"
+
+[disasm.file]
+en = "File"
+tr = "Dosya"
+
+[disasm.filter_navigator]
+en = "Filter navigator"
+tr = "Gezgini filtrele"
+
+[disasm.fit_0]
+en = "Fit (0)"
+tr = "Sığdır (0)"
+
+[disasm.fit_graph_to_view_0]
+en = "Fit graph to view (0)"
+tr = "Grafiği görünüme sığdır (0)"
+
+[disasm.forward]
+en = "Forward"
+tr = "İleri"
+
+[disasm.from]
+en = "From"
+tr = "Kaynak"
+
+[disasm.inspector]
+en = "Inspector"
+tr = "Denetçi"
+
+[disasm.jump]
+en = "Jump"
+tr = "Git"
+
+[disasm.jump_anywhere]
+en = "Jump anywhere"
+tr = "Konuma git"
+
+[disasm.jump_back]
+en = "Jump back"
+tr = "Geri git"
+
+[disasm.jump_forward]
+en = "Jump forward"
+tr = "İleri git"
+
+[disasm.jump_to_address]
+en = "Jump to address…"
+tr = "Adrese git…"
+
+[disasm.jump_to_address_or_symbol]
+en = "Jump to address or symbol"
+tr = "Adrese veya simgeye git"
+
+[disasm.jump_to_bookmark]
+en = "Jump to bookmark…"
+tr = "Yer imine git…"
+
+[disasm.jump_to_bookmark_dialog]
+en = "Jump to bookmark"
+tr = "Yer imine git"
+
+[disasm.jump_to_result]
+en = "Jump to Result"
+tr = "Sonuca git"
+
+[disasm.load]
+en = "Load"
+tr = "Yükle"
+
+[disasm.load_more]
+en = "Load more"
+tr = "Daha fazla yükle"
+
+[disasm.loading]
+en = "loading…"
+tr = "Yükleniyor…"
+
+[disasm.name]
+en = "Name"
+tr = "Ad"
+
+[disasm.navigate_back]
+en = "Navigate back"
+tr = "Geri git"
+
+[disasm.navigate_forward]
+en = "Navigate forward"
+tr = "İleri git"
+
+[disasm.navigation]
+en = "Navigation"
+tr = "Gezinme"
+
+[disasm.navigator]
+en = "Navigator"
+tr = "Gezgin"
+
+[disasm.navigator_sections]
+en = "Navigator sections"
+tr = "Gezgin bölümleri"
+
+[disasm.no_database_mutations_recorded_in_this_session]
+en = "No database mutations recorded in this session."
+tr = "Bu oturumda veritabanı değişikliği kaydedilmedi."
+
+[disasm.no_log_entries_yet]
+en = "No log entries yet."
+tr = "Henüz günlük kaydı yok."
+
+[disasm.no_navigation_history_recorded_yet]
+en = "No navigation history recorded yet."
+tr = "Henüz gezinme geçmişi yok."
+
+[disasm.open_raw_file_beside]
+en = "Open Raw File Beside"
+tr = "Ham dosyayı yanda aç"
+
+[disasm.open_raw_file_beside_file_menu]
+en = "Open raw file beside"
+tr = "Ham dosyayı yanda aç"
+
+[disasm.original]
+en = "Original"
+tr = "Özgün"
+
+[disasm.output]
+en = "Output"
+tr = "Çıktı"
+
+[disasm.primary_view]
+en = "Primary view"
+tr = "Ana görünüm"
+
+[disasm.produce_export_file]
+en = "Produce / Export file"
+tr = "Dosya oluştur / dışa aktar"
+
+[disasm.recent_expressions]
+en = "Recent Expressions"
+tr = "Son ifadeler"
+
+[disasm.redo_undone_mutation]
+en = "Redo undone mutation"
+tr = "Geri alınan değişikliği yinele"
+
+[disasm.remove_bookmark]
+en = "Remove bookmark"
+tr = "Yer imini kaldır"
+
+[disasm.rename]
+en = "Rename…"
+tr = "Yeniden adlandır…"
+
+[disasm.rename_variable]
+en = "Rename variable"
+tr = "Değişkeni yeniden adlandır"
+
+[disasm.reset_zoom_to_100_1]
+en = "Reset zoom to 100% (1)"
+tr = "Yakınlaştırmayı %100’e sıfırla (1)"
+
+[disasm.revert]
+en = "Revert"
+tr = "Geri al"
+
+[disasm.revert_all]
+en = "Revert All"
+tr = "Tümünü geri al"
+
+[disasm.run]
+en = "Run"
+tr = "Çalıştır"
+
+[disasm.run_script]
+en = "Run Script"
+tr = "Betiği çalıştır"
+
+[disasm.run_script_file]
+en = "Run script file"
+tr = "Betik dosyasını çalıştır"
+
+[disasm.save_bookmark]
+en = "Save Bookmark"
+tr = "Yer imini kaydet"
+
+[disasm.save_database]
+en = "Save database"
+tr = "Veritabanını kaydet"
+
+[disasm.save_database_dirty]
+en = "Save database ●"
+tr = "Veritabanını kaydet ●"
+
+[disasm.save_database_unsaved]
+en = "Save database (unsaved changes)"
+tr = "Veritabanını kaydet (kaydedilmemiş değişiklikler)"
+
+[disasm.search]
+en = "Search…"
+tr = "Ara…"
+
+[disasm.search_menu]
+en = "Search"
+tr = "Ara"
+
+[disasm.xref_tree_hint]
+en = "Choose To or From (Shift+X) to expand recursive references."
+tr = "Yinelemeli başvuruları açmak için Hedef veya Kaynak düğmesini seçin (Shift+X)."
+
+[disasm.search_binary]
+en = "Search binary"
+tr = "İkili dosyada ara"
+
+[disasm.search_downward_forward]
+en = "Search downward (forward)"
+tr = "Aşağı doğru ara"
+
+[disasm.search_upward_backward]
+en = "Search upward (backward)"
+tr = "Yukarı doğru ara"
+
+[disasm.split_horizontal_left_right]
+en = "Split horizontal (left / right)"
+tr = "Yatay böl (sol / sağ)"
+
+[disasm.split_vertical_top_bottom]
+en = "Split vertical (top / bottom)"
+tr = "Dikey böl (üst / alt)"
+
+[disasm.swap_panes]
+en = "Swap panes (⇄)"
+tr = "Bölmelerin yerini değiştir (⇄)"
+
+[disasm.swap_split_panes]
+en = "Swap split panes"
+tr = "Bölmelerin yerini değiştir"
+
+[disasm.switch_surface_in_this_pane]
+en = "Switch surface in this pane"
+tr = "Bu bölmenin görünümünü değiştir"
+
+[disasm.text]
+en = "Text"
+tr = "Metin"
+
+[disasm.to]
+en = "To"
+tr = "Hedef"
+
+[disasm.toggle_bookmark]
+en = "Toggle bookmark"
+tr = "Yer imi ekle/kaldır"
+
+[disasm.toggle_bookmark_m]
+en = "Toggle bookmark (M)"
+tr = "Yer imi ekle/kaldır (M)"
+
+[disasm.toggle_console_and_tools]
+en = "Toggle console and tools"
+tr = "Konsolu ve araçları aç/kapat"
+
+[disasm.toggle_console_tools_shortcut]
+en = "Toggle console & tools  {shortcut}"
+tr = "Konsolu ve araçları aç/kapat  {shortcut}"
+
+[disasm.toggle_horizontal_or_vertical_split]
+en = "Toggle horizontal or vertical split"
+tr = "Bölme yönünü değiştir"
+
+[disasm.toggle_horizontal_vertical_split]
+en = "Toggle horizontal / vertical split"
+tr = "Bölme yönünü değiştir"
+
+[disasm.toggle_inspector]
+en = "Toggle inspector"
+tr = "Denetçiyi aç/kapat"
+
+[disasm.toggle_inspector_shortcut]
+en = "Toggle inspector  ]"
+tr = "Denetçiyi aç/kapat  ]"
+
+[disasm.toggle_inspector_view_menu]
+en = "Toggle Inspector"
+tr = "Denetçiyi aç/kapat"
+
+[disasm.toggle_navigator]
+en = "Toggle navigator"
+tr = "Gezgini aç/kapat"
+
+[disasm.toggle_navigator_shortcut]
+en = "Toggle navigator  ["
+tr = "Gezgini aç/kapat  ["
+
+[disasm.toggle_split]
+en = "Toggle split"
+tr = "Bölünmüş görünümü aç/kapat"
+
+[disasm.toggle_split_view]
+en = "Toggle split view"
+tr = "Bölünmüş görünümü aç/kapat"
+
+[disasm.undo_last_database_mutation]
+en = "Undo last database mutation"
+tr = "Son veritabanı değişikliğini geri al"
+
+[disasm.undo_log]
+en = "Undo Log"
+tr = "Geri alma geçmişi"
+
+[disasm.view_and_layout]
+en = "View & Layout"
+tr = "Görünüm ve düzen"
+
+[disasm.waiting_for_backend_analysis]
+en = "Waiting for backend analysis…"
+tr = "Analizin tamamlanması bekleniyor…"

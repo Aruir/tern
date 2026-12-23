@@ -50,6 +50,7 @@ const ESC = 0x1b;
 const PASTE_END = [ESC, 0x5b, 0x32, 0x30, 0x31, 0x7e];
 const EMPTY = new Uint8Array();
 const decoder = new TextDecoder();
+const fatalDecoder = new TextDecoder('utf-8', { fatal: true });
 
 /** Modifier flags, as `CSI …;<1 + bits>` carries them. */
 interface Mods {
@@ -218,12 +219,13 @@ function controlKey(b: number, alt: boolean): Key | null {
    return null;
 }
 
-/** The byte length of the UTF-8 sequence led by `b` (1 for an invalid lead). */
+/** The byte length of the UTF-8 sequence led by `b`, or 0 for an invalid lead byte. */
 function utf8Length(b: number): number {
-   if (b >= 0xf0 && b <= 0xf7) return 4;
-   if (b >= 0xe0) return 3;
-   if (b >= 0xc0) return 2;
-   return 1;
+   if (b >= 0xf0 && b <= 0xf4) return 4;
+   if (b >= 0xe0 && b <= 0xef) return 3;
+   if (b >= 0xc2 && b <= 0xdf) return 2;
+   if (b < 0x80) return 1;
+   return 0;
 }
 
 /** The numbers of a CSI parameter string (`1;5`, `97:65;6`): each first sub-parameter. */
@@ -391,9 +393,20 @@ export class KeyDecoder {
          return 1;
       }
       const len = utf8Length(b);
-      if (i + len > bytes.length) return final ? bytes.length - i : 0;
-      const char = decoder.decode(bytes.subarray(i, i + len));
-      const code = char.codePointAt(0) ?? 0xfffd;
+      if (len === 0) return 1;
+      if (i + len > bytes.length) {
+         for (let j = i + 1; j < bytes.length; j++) {
+            if (((bytes[j] ?? 0) & 0xc0) !== 0x80) return 1;
+         }
+         return final ? bytes.length - i : 0;
+      }
+      let char: string;
+      try {
+         char = fatalDecoder.decode(bytes.subarray(i, i + len));
+      } catch {
+         return 1;
+      }
+      const code = char.codePointAt(0) ?? 0;
       const found = codeKey(code, { ...NO_MODS, alt }, false);
       if (found) out.push(found);
       return len;

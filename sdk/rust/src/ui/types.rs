@@ -1080,7 +1080,8 @@ string_enum!(
 string_enum!(
 	/// Where a `scroll` keeps to while its content grows.
 	Stick {
-		/// The end, until the user scrolls up from it.
+		/// The end, until the user scrolls up from it or opens a fold that
+		/// runs past it.
 		End = "end",
 	}
 );

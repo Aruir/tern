@@ -56,6 +56,8 @@ use std::sync::{
 	Arc,
 	atomic::{AtomicBool, AtomicUsize, Ordering},
 };
+#[cfg(native)]
+use std::{sync::LazyLock, time::Duration};
 
 #[cfg(native)]
 use crate::gpu;
@@ -253,31 +255,65 @@ pub fn discard(batches: &mut Vec<SenseBatch>) {
 	}
 }
 
+/// What the reader thread is asked, in order.
+#[cfg(native)]
+enum Job {
+	Read(gpu::Device, Vec<SenseBatch>),
+	/// Answers once every job before it is done and its device let go.
+	Finish(flume::Sender<()>),
+}
+
+/// The reader thread's queue, started by the first readback; `None` if the
+/// thread could not start.
+#[cfg(native)]
+static READER: LazyLock<Option<flume::Sender<Job>>> = LazyLock::new(|| {
+	let (tx, rx) = flume::unbounded::<Job>();
+	stencil_thread::Builder::new("gfx-sense", stencil_thread::Qos::User)
+		.spawn(move || {
+			for job in &rx {
+				match job {
+					Job::Read(device, batches) => {
+						for batch in batches {
+							read(&device, batch);
+						}
+					},
+					Job::Finish(done) => {
+						let _ = done.send(());
+					},
+				}
+			}
+		})
+		.inspect_err(|err| tracing::warn!(%err, "cannot start the backdrop sense reader"))
+		.ok()
+		.map(|_| tx)
+});
+
 /// Reads `batches` back once the work submitted so far has run, on the
 /// reader thread, and delivers their tickets. Called right after the
 /// submission holding their draws.
 #[cfg(native)]
 pub fn read_back(device: &gpu::Device, batches: Vec<SenseBatch>) {
-	use std::sync::LazyLock;
-
-	type Job = (gpu::Device, Vec<SenseBatch>);
-	static READER: LazyLock<Option<flume::Sender<Job>>> = LazyLock::new(|| {
-		let (tx, rx) = flume::unbounded::<Job>();
-		stencil_thread::Builder::new("gfx-sense", stencil_thread::Qos::User)
-			.spawn(move || {
-				for (device, batches) in &rx {
-					for batch in batches {
-						read(&device, batch);
-					}
-				}
-			})
-			.inspect_err(|err| tracing::warn!(%err, "cannot start the backdrop sense reader"))
-			.ok()
-			.map(|_| tx)
-	});
 	// Without the thread the tickets drop here, delivering nothing.
 	if let Some(tx) = &*READER {
-		let _ = tx.send((device.clone(), batches));
+		let _ = tx.send(Job::Read(device.clone(), batches));
+	}
+}
+
+/// Waits until the reader thread has read every row handed to it so far and
+/// let go of their devices.
+///
+/// The reader may hold the last handle of a device whose windows are gone,
+/// and so destroy it. Call this before the process exits: a graphics driver
+/// called while `exit` runs its exit handlers can crash. Gives up after five
+/// seconds, so a hung GPU cannot keep the process from exiting.
+#[cfg(native)]
+pub fn finish_sensing() {
+	let Some(Some(tx)) = LazyLock::get(&READER) else {
+		return;
+	};
+	let (done, finished) = flume::bounded(1);
+	if tx.send(Job::Finish(done)).is_ok() && finished.recv_timeout(Duration::from_secs(5)).is_err() {
+		tracing::warn!("the backdrop sense reader did not finish");
 	}
 }
 

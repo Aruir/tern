@@ -550,6 +550,43 @@ impl Transcript {
 		self.items.len() - 1
 	}
 
+	/// Whether neither the conversation has begun nor release notes show:
+	/// Tern may still seat the composer in the middle of the pane, and the
+	/// first such entry moves it down.
+	pub fn opening(&self) -> bool {
+		!self
+			.items
+			.iter()
+			.any(|item| matches!(item.entry, Entry::User(_) | Entry::Turn(_) | Entry::News(Some(_))))
+	}
+
+	/// Places `entry` after the welcome card (first without one), unless the
+	/// conversation has begun (nothing in it may move) or release notes show
+	/// already ([`Transcript::opening`]). Whether it did.
+	pub fn introduce(&mut self, entry: Entry) -> bool {
+		if !self.opening() {
+			return false;
+		}
+		let index = self
+			.items
+			.iter()
+			.position(|item| matches!(item.entry, Entry::Welcome))
+			.map_or(0, |welcome| welcome + 1);
+		self.insert(index, entry);
+		true
+	}
+
+	/// Appends the card of `notes`, in place of the one shown before.
+	pub fn show_news(&mut self, notes: stencil_acp::news::Notes) {
+		for item in &mut self.items {
+			if let Entry::News(shown @ Some(_)) = &mut item.entry {
+				*shown = None;
+				item.rev += 1;
+			}
+		}
+		self.push(Entry::News(Some(notes)));
+	}
+
 	/// Changes entry `index` in place (a setup card's progress).
 	pub fn update(&mut self, index: usize, f: impl FnOnce(&mut Entry)) {
 		if let Some(item) = self.items.get_mut(index) {
@@ -995,9 +1032,10 @@ impl Transcript {
 
 	fn track_job(&mut self, id: &str) {
 		let running = self.tool(id).is_some_and(|t| {
-			t.name == "bash"
-				&& t.status == ToolStatus::Running
-				&& t.term.as_ref().is_none_or(|b| b.exit.is_none())
+			t.detached()
+				|| (t.name == "bash"
+					&& t.status == ToolStatus::Running
+					&& t.term.as_ref().is_none_or(|b| !b.ended))
 		});
 		match self.jobs.iter().position(|key| key == id) {
 			None if running && self.live.is_some() => self.jobs.push(id.to_owned()),
@@ -1220,12 +1258,13 @@ impl Transcript {
 		// after the reply. Ordinary calls must still settle with their turn.
 		if !cancelled && finished {
 			for job in self.jobs() {
-				if job
-					.raw_input
-					.as_ref()
-					.and_then(|i| i.get("run_in_background"))
-					.and_then(Value::as_bool)
-					== Some(true)
+				if job.detached()
+					|| job
+						.raw_input
+						.as_ref()
+						.and_then(|i| i.get("run_in_background"))
+						.and_then(Value::as_bool)
+						== Some(true)
 				{
 					spared.insert(job.id.clone());
 				}
@@ -1266,10 +1305,16 @@ impl Transcript {
 				})
 				.chain(turn.nested.iter_mut());
 			let mut changed = false;
-			for tool in tools.filter(|tool| calls.contains(&tool.id) && !tool.status.settled()) {
-				tool.status = ToolStatus::Cancelled;
-				tool.took = Some(now.saturating_sub(tool.started));
-				changed = true;
+			for tool in tools.filter(|tool| calls.contains(&tool.id)) {
+				if let Some(term) = tool.term.as_mut().filter(|term| !term.ended) {
+					term.ended = true;
+					changed = true;
+				}
+				if !tool.status.settled() {
+					tool.status = ToolStatus::Cancelled;
+					tool.took = Some(now.saturating_sub(tool.started));
+					changed = true;
+				}
 			}
 			if changed {
 				item.rev += 1;
@@ -1334,6 +1379,7 @@ impl Transcript {
 			});
 		let index = call.map(|loc| loc.entry).or_else(|| {
 			key.strip_prefix("plan-")
+				.or_else(|| Some(key.strip_prefix("news-")?.split_once('/')?.0))
 				.and_then(|i| i.parse::<u64>().ok())
 				.and_then(|id| self.items.iter().position(|item| item.id == id))
 		});
@@ -2260,6 +2306,7 @@ fn terminal_meta(tool: &mut Tool, meta: &acp::Meta) {
 	}
 	if let Some(exit) = meta.get("terminal_exit") {
 		let buf = tool.term.get_or_insert_default();
+		buf.ended = true;
 		buf.exit = exit
 			.get("exit_code")
 			.and_then(Value::as_i64)

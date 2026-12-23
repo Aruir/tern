@@ -169,6 +169,10 @@ impl App {
 		if !modal && let Some(node) = self.draft.completion.node(INPUT_ID) {
 			layer.push(node);
 		}
+		let mut dock = tern_sdk::ui::Node::from(dock);
+		if let Some(snapshot) = &self.agent.quota.snapshot {
+			dock = dock.prop(crate::quota::PROP, snapshot);
+		}
 		let view = View::new().main(main).dock(dock).layer(layer);
 		if let Err(err) = ui.tern.render(ui.sf, view) {
 			tracing::warn!(%err, "rendering the chat failed");

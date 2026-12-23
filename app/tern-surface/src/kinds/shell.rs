@@ -757,8 +757,10 @@ fn hook_more(cx: &mut Cx<'_>, id: &str, more: NodeId) {
 			return;
 		}
 		s.expanded = !s.expanded;
+		let open = s.expanded;
 		st.refit.push(key.clone());
 		st.dirty = true;
+		st.folded(ui, &key, open);
 	});
 }
 

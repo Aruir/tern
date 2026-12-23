@@ -69,6 +69,23 @@
 				height: 14px;
 			}
 		}
+		.tn-hr-acts {
+			flex: none;
+			display: flex;
+			align-items: center;
+			gap: 4px;
+		}
+		.tn-hr-rename {
+			flex: none;
+			width: var(--tp-ctl, 44px);
+			height: var(--tp-ctl, 44px);
+			border-radius: var(--ctl-r-touch);
+			color: var(--t2);
+			.ico {
+				width: 17px;
+				height: 17px;
+			}
+		}
 		.tn-hr-verify,
 		.tn-hr-act {
 			flex: none;
@@ -81,8 +98,12 @@
 		.tn-hr-verify {
 			background: var(--accent-tint);
 		}
-		.tn-hr.off .tn-hdot {
-			background: var(--t4);
+		/* Disconnected, not disabled: only the status dot goes dim. */
+		.pf-row.tn-hr.off {
+			opacity: 1;
+			.tn-hdot {
+				background: var(--t4);
+			}
 		}
 		.tn-hr-none {
 			font: var(--tp-meta, 13px) / 18px var(--sans);

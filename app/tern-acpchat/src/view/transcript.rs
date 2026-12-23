@@ -104,6 +104,8 @@ pub fn entry(
 	let node = match &item.entry {
 		Entry::Turn(turn) => return self::turn(transcript, turn, item.id, key, cx),
 		Entry::Welcome => super::welcome::node(key, cx),
+		Entry::News(None) => return Vec::new(),
+		Entry::News(Some(notes)) => super::news::node(transcript, notes, item.id, key),
 		Entry::User(user) => user_node(user, index, key),
 		Entry::Notice { tone, text, href } => {
 			let mut span = Span::new(text.as_str());

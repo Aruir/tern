@@ -754,6 +754,9 @@ pub struct NodeInput {
 	/// The text a selection covering the element copies in place of its
 	/// content ([`Document::set_copy_text`]).
 	copy_text: Option<Box<str>>,
+	/// What the element's source has around its text
+	/// ([`Document::set_copy_marks`]).
+	copy_marks: Option<Box<CopyMarks>>,
 	/// What a selection inside the element copies in place of its drawn
 	/// text ([`Document::set_copy_source`]).
 	copy_source: Option<Rc<dyn SourceCopy>>,
@@ -780,6 +783,7 @@ crate::lazy::vacant!(NodeInput, NodeInput {
 	host_lines_revision: 0,
 	cursor:              None,
 	copy_text:           None,
+	copy_marks:          None,
 	copy_source:         None,
 	painted_text:        None,
 });
@@ -934,13 +938,24 @@ impl std::fmt::Debug for dyn PaintedText {
 	}
 }
 
+/// What an element's source has around its text and the element doesn't draw
+/// ([`Document::set_copy_marks`]): a code span's backticks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopyMarks {
+	/// Before the text.
+	pub open:  Box<str>,
+	/// After the text.
+	pub close: Box<str>,
+}
+
 /// How a document's selection copies as text where content conventions
 /// decide ([`Document::set_selection_serializer`]), such as rendered
 /// Markdown's blank lines between blocks.
 ///
 /// Without one, copied lines join with one line break and only `::marker`
-/// boxes head their list item's line; table cells, list indents and
-/// [`Document::set_copy_text`] apply either way.
+/// boxes head their list item's line; table cells, list indents,
+/// [`Document::set_copy_text`] and [`Document::set_copy_marks`] apply either
+/// way.
 pub trait SelectionSerializer {
 	/// Whether element `node`, entered or left between two copied lines,
 	/// sets them apart by a blank line.
@@ -1652,9 +1667,10 @@ pub fn selection_range(doc: &crate::Document, text: NodeId) -> Option<(usize, us
 /// its first line, nested items indented by their parents' markers, table
 /// cells tab-separated with a row per line, the copy text of an element
 /// covered whole in place of its content ([`Document::set_copy_text`], a
-/// formula's TeX), the selected part of an element's [`PaintedText`];
-/// empty when nothing is selected. Exactly what is selected, as drawn: an
-/// element with a [`SourceCopy`] gives its drawn text here
+/// formula's TeX), the [`CopyMarks`] the selection reaches, the selected part
+/// of an element's [`PaintedText`]; empty when nothing is selected. Exactly
+/// what is selected, as drawn: an element with a [`SourceCopy`] gives its
+/// drawn text here
 /// ([`selection_source`] gives its source).
 pub fn selection_text(doc: &crate::Document) -> String {
 	select::text(doc, false)
@@ -1741,7 +1757,14 @@ pub(crate) fn tick(doc: &mut crate::Document) -> bool {
 /// they land on the content they were heading for, and an anchored Scroll
 /// event is queued.
 pub(crate) fn anchored(doc: &mut Document, node: NodeId, delta: gfx::Vec2) {
-	smooth::shift(doc, node, delta);
+	anchored_ends(doc, node, delta, delta);
+}
+
+fn anchored_ends(doc: &mut Document, node: NodeId, delta: gfx::Vec2, target_delta: gfx::Vec2) {
+	smooth::shift_ends(doc, node, delta, target_delta);
+	if delta == gfx::Vec2::ZERO {
+		return;
+	}
 	wheel_smooth::shift(doc, node, delta);
 	snap::shift(doc, node, delta);
 	let mut event = Event::new(EventKind::Scroll, node);

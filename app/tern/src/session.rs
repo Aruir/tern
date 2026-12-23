@@ -645,6 +645,7 @@ impl Session {
 		let command_lenses = settings.command_lenses;
 		let native_completion = settings.native_completion;
 		let no_tray = !settings.agents_tray;
+		let keep_commands = settings.command_blocks;
 		let fold_lines = NonZeroU32::new(settings.fold_output_lines);
 		let scrollback = settings.scrollback_lines;
 		let native_prompt = settings.native_prompt;
@@ -757,6 +758,7 @@ impl Session {
 					complete: native_completion,
 					fold_lines,
 					no_tray,
+					keep_commands,
 				},
 			},
 			lenses: lenses.clone(),
@@ -1828,6 +1830,7 @@ impl Session {
 		env.push(profile::blob_dir_var());
 		env.extend(crate::settings::pane_vars(
 			self.settings.command_lenses,
+			&self.settings.lenses_disabled,
 			self.settings.native_completion,
 		));
 		env.push(crate::settings::acp_var(&self.settings.agents));
@@ -3169,12 +3172,18 @@ impl Session {
 	}
 
 	/// The index of the tab `step` places along from the active one across
-	/// every space's tabs, the spaces in switcher order: past a space's last
-	/// tab comes the next space's first, wrapping after the last space.
+	/// every space's tabs: in vertical tab mode, in the vertical list's
+	/// host-grouped order ([`Self::listed_spaces`]); otherwise in switcher
+	/// order. Past a space's last tab comes the next space's first, wrapping
+	/// after the last space.
 	pub fn cycled_tab_across(&self, step: isize) -> Option<usize> {
-		let tabs: Vec<usize> = self
-			.spaces
-			.iter()
+		let spaces = if self.settings.tabs == TabOrientation::Vertical {
+			self.listed_spaces()
+		} else {
+			self.spaces.iter().collect()
+		};
+		let tabs: Vec<usize> = spaces
+			.into_iter()
 			.flat_map(|space| self.space_tabs(space.id))
 			.collect();
 		let n = isize::try_from(tabs.len()).ok().filter(|&n| n > 0)?;
@@ -3241,7 +3250,8 @@ impl Session {
 
 	/// Moves the whole tab to the end of `space`, keeping the current
 	/// session and other active tab. Moving its active tab selects a
-	/// neighbor in the source session, or leaves it empty.
+	/// neighbor in the source session, or leaves it empty. A tab moved into
+	/// the current session while that is empty becomes its active one.
 	///
 	/// Returns false for a missing tab or space, the same space, or
 	/// another host (programs cannot move machines).
@@ -3260,7 +3270,10 @@ impl Session {
 				.or_else(|| self.tabs[..at].iter().rfind(|t| t.space == from))
 				.map(|t| t.id)
 		} else {
-			self.tab().map(|t| t.id)
+			self
+				.tab()
+				.map(|t| t.id)
+				.or_else(|| (space == self.space).then_some(id))
 		};
 		let mut tab = self.tabs.remove(at);
 		tab.space = space;
@@ -3570,10 +3583,10 @@ impl Session {
 	}
 
 	/// Holds tab `id` to `limits` (none: lifts them): its programs restart,
-	/// each in the tab's sandbox with the new ceilings, or outside any. Asks
-	/// nothing; `view::guard::limit` confirms first. On a Mac, a tab of this
-	/// machine given limits registers Tern's limits helper
-	/// ([`crate::limits::register_helper`]).
+	/// each in the tab's sandbox with the new ceilings, or outside any, and
+	/// go on with the chats they ran. Asks nothing; `view::guard::limit`
+	/// confirms first. On a Mac, a tab of this machine given limits registers
+	/// Tern's limits helper ([`crate::limits::register_helper`]).
 	pub fn limit_tab(&mut self, id: u64, limits: Limits) {
 		let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
 			return;
@@ -3587,8 +3600,15 @@ impl Session {
 		}
 		tab.limits = limits;
 		let blocks = tab.blocks();
-		for pane in blocks {
-			self.restart(pane);
+		for id in blocks {
+			if let Some(pane) = self.pane_mut(id) {
+				pane.reopens = Some(hosts::native(id));
+			}
+			self.restart(id);
+			// One that reached no daemon leaves its next restart a fresh start.
+			if let Some(pane) = self.pane_mut(id) {
+				pane.reopens = None;
+			}
 		}
 		self.touch();
 	}

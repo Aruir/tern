@@ -862,6 +862,10 @@ pub struct SurfaceEnv {
 	///
 	/// [`Screen::surface_features`]: crate::Screen::surface_features
 	pub no_tray:       bool,
+	/// A prompt Tern draws keeps the command line run at it, in snapshots
+	/// too ([`crate::Screen::command_at`]); off, none is kept and a command
+	/// starting leaves its prompt's bar as it is. Lines kept before stay.
+	pub keep_commands: bool,
 }
 
 /// What the views showing a screen cannot draw or report, which the `hello`

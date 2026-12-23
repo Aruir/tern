@@ -1072,7 +1072,7 @@ pub fn shared_mut(sh: &mut SharedRef) -> &mut Shared {
 }
 
 /// Edge ramp slope per device px that reads as a hard edge.
-const HARD_EDGE: f32 = 1.0e4;
+pub const HARD_EDGE: f32 = 1.0e4;
 
 /// Milliseconds since `start`.
 fn ms_since(start: web_time::Instant) -> f64 {

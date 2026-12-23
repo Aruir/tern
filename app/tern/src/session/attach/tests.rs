@@ -441,6 +441,7 @@ fn stopping_the_daemon_spares_only_resting_panes() {
 		hibernated:       false,
 		can_sleep:        false,
 		keep_awake:       false,
+		settled:          false,
 	};
 	let proc = |pid: u32, name: &str| Proc {
 		pid,
@@ -522,6 +523,7 @@ fn a_move_buffered_before_an_outage_gives_way_to_the_inspection_after_it() {
 			hibernated: false,
 			can_sleep: false,
 			keep_awake: false,
+			settled: false,
 		}],
 		clients:  Vec::new(),
 		revision: 0,

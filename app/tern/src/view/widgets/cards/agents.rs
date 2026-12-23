@@ -327,7 +327,7 @@ fn failed(p: &Pane) -> String {
 		(Some(status), _) | (_, Some(Alert::Exited(status) | Alert::Done(status))) => {
 			tr!("widgets.cards_agents.exited_with", status = stencil_i18n::Arg::display(&status))
 		},
-		_ => String::from("Failed"),
+		_ => tr!("widgets.cards_run.failed").into_owned(),
 	}
 }
 
@@ -336,10 +336,10 @@ fn failed(p: &Pane) -> String {
 /// `Parked`.
 fn place(s: &Session, p: &Pane, here: bool) -> String {
 	if here {
-		return String::from("Here");
+		return tr!("widgets.cards_agents.here").into_owned();
 	}
 	let Some(tab) = s.pane_tab(p.id) else {
-		return String::from("Parked");
+		return tr!("widgets.cards_agents.parked").into_owned();
 	};
 	let mut out = tab.name.clone().unwrap_or_else(|| {
 		let n = s

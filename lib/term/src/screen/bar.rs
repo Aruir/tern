@@ -328,6 +328,7 @@ impl Screen {
 				term: Some(self.term_colors()),
 				shell,
 				columns: None,
+				command: None,
 			})))),
 			None => shell,
 		};
@@ -683,6 +684,24 @@ impl Screen {
 		self.shell.bars.fresh_up = false;
 		self.shell.bars.typed = false;
 		self.shell.bars.typed_ahead = false;
+	}
+
+	/// The command line the shell said it runs at the current prompt (after
+	/// [`Screen::prompt_bar_command`]): a bar Tern draws keeps it, so it
+	/// stays with the prompt's row ([`Screen::command_at`]), when the host
+	/// asks ([`crate::SurfaceEnv::keep_commands`]). A program's own marks
+	/// inside the command leave the first one.
+	pub(super) fn prompt_bar_command_line(&mut self, line: &str) {
+		if !self.tsp.surfaces.env.keep_commands {
+			return;
+		}
+		if let Some(inputs) = self.shell.bars.current.as_ref().and_then(|b| b.inputs())
+			&& inputs.command.is_none()
+			&& !line.is_empty()
+		{
+			let inputs = Inputs { command: Some(line.into()), ..Inputs::clone(inputs) };
+			self.replace_current(PromptBar::tern(Arc::new(inputs)));
+		}
 	}
 
 	/// The shell's own bar (`npp;p`, the imported style's) of this screen's

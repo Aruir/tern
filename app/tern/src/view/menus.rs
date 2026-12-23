@@ -436,6 +436,11 @@ pub(super) fn keycaps(command: Command) -> MenuChild {
 	chord_fragment(command.keys())
 }
 
+/// A view action's effective binding, with the same presentation as commands.
+pub(super) fn action(action: &super::keymap::Action) -> MenuChild {
+	chord_fragment(super::keymap::shown_caps(action))
+}
+
 /// Keycaps `caps` (a chord's, `["⌘", "C"]`; [`super::keymap::caps`]) for a
 /// menu row's trailing slot, drawn as [`keycaps`] draws a command's; nothing
 /// when empty.
@@ -449,20 +454,12 @@ pub(super) fn chord<S: AsRef<str>>(caps: &[S]) -> MenuChild {
 }
 
 /// Paints already-owned or static keycaps in a menu row.
-fn chord_fragment(caps: Vec<Cow<'static, str>>) -> MenuChild {
+pub(super) fn chord_fragment(caps: Vec<Cow<'static, str>>) -> MenuChild {
 	MenuChild::new(move |doc: &mut Document, slot: NodeId| {
 		if !caps.is_empty() {
 			doc.mount_component::<Kbds>(slot, Kbds::default().keys(&caps).plain(true));
 		}
 	})
-}
-
-/// A chord `written` as one label (a view's own `⇧⌘C`, `⇧Tab`, `esc`, or
-/// [`super::keymap::label`]'s `⌃⇧T`, `Ctrl+Shift+T`, `⌃B %`) as keycaps
-/// ([`chord`]), split as the kit splits a menu row's written shortcut
-/// ([`stencil_kit::written_caps`]).
-pub(super) fn glyphs(written: &str) -> MenuChild {
-	chord(&stencil_kit::written_caps(written))
 }
 
 /// A view's own fixed chord `spelled` as keybinds spell it (`cmd+shift+.`)
@@ -1476,8 +1473,7 @@ pub fn session_menu(app: &mut Tern, space: u64, head: NodeId, x: f32, y: f32) {
 				if space != app.session.space {
 					app.session.switch_space(space);
 				}
-				app.session.new_tab();
-				app.render();
+				Command::NewTab.run(app);
 			});
 		}),
 		MenuItem::separator(),
@@ -2068,9 +2064,25 @@ fn open_rename(
 		}
 		true
 	});
-	let rect = app.ui.rect(origin).raw();
-	place_at(&mut app.ui, pop, rect.x, rect.y + rect.h + 6.0);
-	super::dock::seat(app, pop, Some(origin), rect.x, rect.y);
+	let rect = app.ui.rect(origin);
+	let raw = rect.raw();
+	if !super::phone::on(app) {
+		place_at(&mut app.ui, pop, raw.x, raw.y + raw.h + 6.0);
+	} else if origin == app.ui.body() || raw.is_empty() {
+		place_at(&mut app.ui, pop, 8.0, 56.0);
+	} else {
+		app.ui.set_layer_anchor_sizing(
+			pop,
+			Some(AnchorPlacement {
+				anchor: Anchor::Rect(rect),
+				prefer: Side::Below,
+				gap:    6.0,
+				margin: 8.0,
+			}),
+			AnchorSizing::Fixed(Overflow::Flip),
+		);
+	}
+	super::dock::seat(app, pop, Some(origin), raw.x, raw.y);
 	app.menus.rename = Some(pop);
 	app.ui.show_top_layer(
 		pop,
@@ -2114,6 +2126,8 @@ fn rename_commit(app: &mut Tern, pop: NodeId, name: &str) {
 					&stencil_i18n::tr!("core.menus.could_not_save_the_host_s_name"),
 					&error.to_string(),
 				);
+			} else {
+				super::prefs::refresh(app);
 			}
 		},
 	}
@@ -2128,7 +2142,12 @@ fn rename_cancel(app: &mut Tern, pop: NodeId) {
 	let restore = app.menus.opener.take();
 	close(app);
 	app.render();
-	super::stage::return_focus(app, restore);
+	// Saving a host name can rebuild the Settings row that opened the editor.
+	if super::prefs::is_open(app) && restore.is_none_or(|n| !app.ui.contains(n)) {
+		app.prefs.kit.focus(&mut app.ui);
+	} else {
+		super::stage::return_focus(app, restore);
+	}
 }
 
 #[cfg(test)]
@@ -2301,5 +2320,77 @@ mod tests {
 		super::open_at(&mut app, 100.0, 300.0, vec![MenuItem::new("Rename")]);
 		assert!(!super::pressed_input(&mut app));
 		assert!(super::is_open(&app), "a menu no right-click opened stays");
+	}
+
+	#[test]
+	#[cfg(native)]
+	fn session_menu_new_tab_runs_the_new_tab_override() {
+		let mut app = Tern::new(Session::new(Settings::default(), PathBuf::from("/tmp"), true));
+		app.session.set_wake(stencil_thread::Wake::Noop);
+		app.ui.set_viewport(1280.0, 800.0, 1.0);
+		let head = app.ui.create(Tag::Button);
+		app.ui.append(app.ui.body(), head);
+		let first = app.session.space;
+		let second = app.session.new_space(Some(String::from("second")));
+		assert_eq!(app.session.space, second);
+		app.render();
+
+		let click_new_tab = |app: &mut Tern, space: u64| {
+			super::session_menu(app, space, head, 100.0, 100.0);
+			app.drain_deferred();
+			let label = super::Command::NewTab.label_in(app);
+			let row = app
+				.ui
+				.query_all(".mi")
+				.expect("menu rows")
+				.into_iter()
+				.find(|&n| app.ui.text_content(n).starts_with(label.as_ref()))
+				.expect("the session menu's New Tab row");
+			assert!(app.ui.click(row));
+			app.drain_deferred();
+			app.render();
+		};
+		let toasts = |app: &Tern| {
+			app.ui
+				.children(app.ui.body())
+				.iter()
+				.copied()
+				.filter(|&n| app.ui.has_class(n, "toast"))
+				.map(|n| app.ui.text_content(n))
+				.collect::<Vec<_>>()
+		};
+
+		// With no override, the row opens a tab in its own session.
+		click_new_tab(&mut app, first);
+		assert_eq!(app.session.space, first);
+		assert_eq!(app.session.space_tabs(first).len(), 2);
+		assert_eq!(app.session.space_tabs(second).len(), 1);
+		assert!(toasts(&app).is_empty());
+
+		let dir = tempfile::tempdir().expect("tmp");
+		crate::plugins::load_entry(
+			&mut app,
+			dir.path(),
+			"probe",
+			r#"
+			local tern = require("tern")
+			local calls = 0
+			tern.override("new_tab", function(cx)
+				calls = calls + 1
+				cx:toast("info", "override " .. calls)
+				return calls == 1
+			end)
+			"#,
+		);
+
+		// Returning true runs the override instead of the built-in.
+		click_new_tab(&mut app, first);
+		assert!(toasts(&app).iter().any(|t| t.contains("override 1")));
+		assert_eq!(app.session.space_tabs(first).len(), 2);
+
+		// Returning false falls through to the built-in.
+		click_new_tab(&mut app, first);
+		assert!(toasts(&app).iter().any(|t| t.contains("override 2")));
+		assert_eq!(app.session.space_tabs(first).len(), 3);
 	}
 }

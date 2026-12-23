@@ -4072,6 +4072,43 @@ fn a_copied_formula_is_its_source() {
 	assert_eq!(selection_text(&app.ui), "area $\\pi r^2$ here\n[formula]\ndone");
 }
 
+/// An element's marks copy around all of its text, wherever the selection
+/// ends, and on a side the selection runs out of; a part selected within it
+/// copies without them.
+#[test]
+fn a_marked_element_copies_the_marks_the_selection_reaches() {
+	let mut app = app();
+	let body = app.ui.body();
+	let p = el(&mut app, body, Tag::P);
+	app.ui.append_text(p, "run ");
+	let code = el(&mut app, p, Tag::Code);
+	app.ui.append_text(code, "fmt");
+	app.ui
+		.set_copy_marks(code, Some(CopyMarks { open: "`` ".into(), close: " ``".into() }));
+	app.ui.append_text(p, " now");
+	app.ui.update(0.0);
+	let before = app.ui.children(p)[0];
+	let text = app.ui.children(code)[0];
+	let after = app.ui.children(p)[2];
+	for (from, to, copied) in [
+		((text, 0), (text, 3), "`` fmt ``"),
+		((text, 0), (text, 2), "fm"),
+		((text, 1), (text, 3), "mt"),
+		((before, 0), (after, 4), "run `` fmt `` now"),
+		((before, 0), (text, 3), "run `` fmt ``"),
+		((before, 0), (text, 2), "run `` fm"),
+		((text, 0), (after, 4), "`` fmt `` now"),
+		((text, 1), (after, 4), "mt `` now"),
+	] {
+		let selection = Selection {
+			anchor: TextPos::new(&app.ui, from.0, from.1),
+			focus:  TextPos::new(&app.ui, to.0, to.1),
+		};
+		super::select::set_selection(&mut app.ui, Some(selection));
+		assert_eq!(selection_text(&app.ui), copied);
+	}
+}
+
 /// Text an element paints itself takes part in the document selection: a
 /// selection from the prose before it into it copies the prose and its text
 /// up to the end there, one across it copies it whole between the prose,
@@ -6071,6 +6108,7 @@ fn a_host_text_handle_drag_delivers_select() {
 		area,
 		Some(HostText {
 			text: text.into(),
+			live: false,
 			selection: (0, 5),
 			frame: gfx::Rect::new(0.0, 0.0, 110.0, 20.0),
 			caret: gfx::Rect::new(50.0, 0.0, 2.0, 20.0),
@@ -6123,6 +6161,7 @@ fn a_long_press_in_host_text_offers_paste() {
 		area,
 		Some(HostText {
 			text:      "hello".into(),
+			live:      false,
 			selection: (5, 5),
 			frame:     gfx::Rect::new(0.0, 0.0, 110.0, 20.0),
 			caret:     gfx::Rect::new(50.0, 0.0, 2.0, 20.0),

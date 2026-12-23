@@ -11,7 +11,7 @@
 //! under their parent's marker. An element covered whole copies its
 //! [`Document::set_copy_text`] in place of its content; an element with a
 //! [`Document::set_copy_source`] copies the source of what is selected in
-//! it.
+//! it; one with [`Document::set_copy_marks`] copies its text between them.
 //!
 //! An element painting its own text ([`Document::set_painted_text`], a
 //! terminal's cells) takes part as laid-out text does: positions inside it
@@ -24,7 +24,9 @@ use smallvec::SmallVec;
 use stencil_hash::HashMap;
 use stencil_textbuf::segment;
 
-use super::{Drag, PaintedText, Selection, SelectionSerializer, SourceCopy, TextPos, Unit};
+use super::{
+	CopyMarks, Drag, PaintedText, Selection, SelectionSerializer, SourceCopy, TextPos, Unit,
+};
 use crate::{
 	Document, NodeId, NodeKind, Tag,
 	css::{Keyword, Property, PseudoElement},
@@ -1053,11 +1055,29 @@ fn copied_piece<'a>(doc: &'a Document, bounds: &Bounds, node: NodeId) -> Option<
 		}
 		return Some(Cow::Borrowed(copy));
 	};
-	if !shown(doc, doc.parent(node)?) {
+	let parent = doc.parent(node)?;
+	if !shown(doc, parent) {
 		return None;
 	}
 	let (from, to) = bounds.range_in(doc, node)?;
-	Some(Cow::Borrowed(&text[from..to]))
+	let piece = &text[from..to];
+	if let Some(marks) = doc.node(parent).input.copy_marks.as_deref() {
+		// The mark on each side the selection runs out of, and both around
+		// the whole text; a part selected within it is that part alone.
+		let whole = piece.len() == text.len();
+		let open = if whole || bounds.start.node != node {
+			&*marks.open
+		} else {
+			""
+		};
+		let close = if whole || bounds.end.node != node {
+			&*marks.close
+		} else {
+			""
+		};
+		return Some(Cow::Owned([open, piece, close].concat()));
+	}
+	Some(Cow::Borrowed(piece))
 }
 
 /// The table cell (`display: table-cell`) holding `node`, with its row and
@@ -1458,6 +1478,13 @@ impl Document {
 	/// or its content again (`None`).
 	pub fn set_copy_text(&mut self, node: NodeId, text: Option<Box<str>>) {
 		self.node_mut(node).input.copy_text = text;
+	}
+
+	/// Makes the text of element `node`, one text node, copy with `marks`
+	/// around it: both when all of it is selected, else the one on a side the
+	/// selection runs out of; or as drawn again (`None`).
+	pub fn set_copy_marks(&mut self, node: NodeId, marks: Option<CopyMarks>) {
+		self.node_mut(node).input.copy_marks = marks.map(Box::new);
 	}
 
 	/// Makes a selection inside element `node` copy the source `source`

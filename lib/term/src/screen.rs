@@ -10,6 +10,7 @@
 mod ahead;
 mod bar;
 mod colors;
+mod commands;
 mod csi;
 mod dcs;
 mod dispatch;
@@ -47,8 +48,9 @@ use std::{
 use stencil_color::Rgb8;
 
 pub use self::{
+	commands::CommandBlock,
 	dcs::TmuxControl,
-	elide::MarkerClick,
+	elide::{MarkerClick, OutputFold},
 	export::{Capture, CaptureFormat},
 	history::CommandOutput,
 	marks::{MAX_MARK_GROUP, Marker, SearchSnapshot},

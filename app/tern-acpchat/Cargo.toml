@@ -31,8 +31,12 @@ stencil-thread.workspace = true
 stencil-time.workspace = true
 tern-sdk.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 xutf.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -5,7 +5,7 @@ use serde_json::Value;
 use stencil_acp::{
 	ProtocolVersion, RpcError, acp,
 	catalog::Source,
-	ext::{self, SteerOutcome, legacy},
+	ext::{self, AuthKind, SteerOutcome, legacy},
 };
 
 use super::{
@@ -19,7 +19,7 @@ use crate::{
 	overlay::Feed,
 	overlays::{auth, picker},
 	sessions::Index,
-	transcript::{self, End},
+	transcript::End,
 };
 
 /// The name `agentInfo` gives a custom agent configured without one (empty,
@@ -58,13 +58,12 @@ impl App {
 		}
 		// The schema has no quota capability yet, so it is read before parsing.
 		if matches!(request.what, Pending::Initialize) {
-			self.agent.quota =
-				super::Quota { supported: ext::supports_quota_status(&result), limits: None };
+			self.agent.quota.supported = ext::supports_quota_status(&result);
 		}
 		match request.what {
 			Pending::QuotaStatus => {
 				if let Some(status) = ext::QuotaStatus::parse(&result) {
-					self.agent.quota.limits = Some(transcript::Limits::from_quota(&status));
+					self.read_quota(&status);
 				} else {
 					tracing::debug!(%result, "dropped a quota/status answer without pools");
 				}
@@ -108,6 +107,7 @@ impl App {
 					} else {
 						self.session.index = None;
 					}
+					self.check_news();
 					self.open_start();
 				},
 				Err(err) => self.malformed("initialize", &err),
@@ -129,6 +129,7 @@ impl App {
 							// session.
 							self.sign_in.owed = false;
 							self.sign_in.offer = None;
+							self.news.forget();
 							self.transcript.start_session(keep);
 							ui.raw(&osc::title(self.name()));
 						}
@@ -239,6 +240,9 @@ impl App {
 			},
 			Pending::Close => {},
 			Pending::Logout => {
+				// Not every agent reports the change (`_auth/status_update`).
+				self.drop_quota();
+				self.sign_in.account.take_if(|a| a.kind != AuthKind::None);
 				self.transcript.notice(
 					Tone::Success,
 					stencil_i18n::tr!("app_answers.signed_out_of", agent = self.name()),
@@ -322,7 +326,9 @@ impl App {
 				self.open_auth_for(&err, need);
 			},
 			Pending::Load(id) | Pending::Resume(id) => {
-				self.reopen_failed(&id, |app| app.session_error(err));
+				if !self.retry_reopen_in_session_folder(&id, &err) {
+					self.reopen_failed(&id, |app| app.session_error(err));
+				}
 			},
 			Pending::New(..) | Pending::Fork => {
 				self.session_error(err);

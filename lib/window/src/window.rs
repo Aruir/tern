@@ -774,9 +774,9 @@ fn drawable_ready(host: &Host, _: Option<&Surface>) -> bool {
 /// the next refresh looks again.
 const DRAWABLE_RETURNS: bool = cfg!(target_os = "ios");
 
-/// Whether `event` is the user's input (pointer, wheel, gestures, keys,
-/// text, a drag over the window), which keeps the display at its full rate
-/// for [`INPUT_HOLD_MS`].
+/// Whether `event` is the user's input (pointer, wheel, gestures, Android's
+/// Back, keys, text, a drag over the window), which keeps the display at its
+/// full rate for [`INPUT_HOLD_MS`].
 const fn interactive(event: &Event) -> bool {
 	matches!(
 		event,
@@ -792,6 +792,7 @@ const fn interactive(event: &Event) -> bool {
 			| Event::FingerSwipe { .. }
 			| Event::Pressure { .. }
 			| Event::Pencil { .. }
+			| Event::Back
 			| Event::Key { .. }
 			| Event::KeyUnclaimed
 			| Event::Text(_)
@@ -2056,6 +2057,13 @@ impl<D: Doc> DocWindow<D> {
 		if matches!(event, Event::CloseRequested) {
 			tracing::info!(window = self.name, "window close requested");
 		}
+		// Ahead of the document's system, which takes the event as its own.
+		// The event path requests the frame that makes up for it.
+		match event {
+			Event::Power(PowerEvent::Resume | PowerEvent::DisplayWake) => self.woke = true,
+			Event::Power(PowerEvent::LowMemory) => self.short_of_memory = true,
+			_ => {},
+		}
 		// A forwarded launch: its arguments, then its open requests.
 		let event = match event {
 			Event::SecondInstance { args, cwd } => {
@@ -2126,18 +2134,6 @@ impl<D: Doc> DocWindow<D> {
 			},
 			Event::Fullscreen(_) => {
 				self.sync_inset(host);
-				self.doc.host_event(host, &event)
-			},
-			// The event path requests the frame that redraws.
-			Event::Power(PowerEvent::Resume | PowerEvent::DisplayWake) => {
-				self.woke = true;
-				self.doc.host_event(host, &event)
-			},
-			// The app drops what is out of sight first; the frame this asks
-			// for then lets go of what it no longer draws.
-			Event::Power(PowerEvent::LowMemory) => {
-				self.short_of_memory = true;
-				host.request_frame();
 				self.doc.host_event(host, &event)
 			},
 			Event::Menu(id) => {

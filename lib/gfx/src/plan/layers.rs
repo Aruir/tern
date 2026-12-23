@@ -754,7 +754,7 @@ impl Canvas {
 			params: [1.0, 0.0, surf.packed_clip(), 0.0],
 			extra: [uw as f32 / dims[0] as f32, uh as f32 / dims[1] as f32, 0.0, 0.0],
 		};
-		self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), out);
+		self.push_raster(surf, comp, out);
 		surf.pending = None;
 		let direct = top && surf.depth == 0 && out == canvas;
 		if !direct {

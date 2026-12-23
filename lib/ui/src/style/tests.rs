@@ -18,7 +18,8 @@ use super::{
 };
 use crate::{
 	Dirty, Document, ElementState, NodeId, NodeKind, Retention, SheetOrigin, SvgElement, Tag,
-	css::{Keyword, Length, Property, PseudoElement, Scheme, Value},
+	anim::{Keyframe, Timing},
+	css::{DeclValue, Declaration, Keyword, Length, Property, PseudoElement, Scheme, Value},
 	retention::{Recording, Styling},
 	text,
 };
@@ -4528,6 +4529,432 @@ fn scoped_sheets_drop_urls_and_fixed_positions_with_errors() {
 	assert_eq!(px(&computed, Property::Width), 3.0);
 	assert_eq!(computed.get(Property::Position), &Value::Keyword(Keyword::Static));
 	assert_eq!(computed.var("--u"), None);
+}
+
+/// Every `url()` in what `property` computed to, read from the value's CSS
+/// text so that no kind of value is left out. The URLs of these tests hold
+/// no `)`.
+fn urls_of(computed: &ComputedStyle, property: Property) -> Vec<String> {
+	let text = computed.get(property).to_string();
+	text
+		.split("url(")
+		.skip(1)
+		.map(|rest| {
+			let url = rest.split(')').next().unwrap_or_default();
+			url.trim_matches(['"', '\'']).to_owned()
+		})
+		.collect()
+}
+
+/// Every `url()` in what `computed` holds, whichever longhand holds it.
+fn urls(computed: &ComputedStyle) -> Vec<String> {
+	Property::all_longhands()
+		.iter()
+		.flat_map(|&property| urls_of(computed, property))
+		.collect()
+}
+
+/// A document with the trusted sheet `host` and the sheet `program`: scoped
+/// to `s1`, or trusted as well. Trusted is the control: there the same text
+/// loads its `url()`, so where the scoped sheet loads none, confinement
+/// dropped it and not a mistake in the test's CSS.
+fn with_program(host: &str, program: &str, scoped: bool) -> Document {
+	let mut doc = Document::new();
+	if scoped {
+		doc.add_sheet("host.css", host);
+		doc.replace_scoped_sheet("p", program, "s1");
+	} else {
+		doc.add_sheet("host.css", &format!("{host}{program}"));
+	}
+	doc
+}
+
+/// The `url()`s on `node` halfway through its 100ms animation.
+fn halfway(doc: &mut Document, node: NodeId) -> Vec<String> {
+	restyle(doc);
+	doc.now = 50.0;
+	crate::anim::tick(doc);
+	restyle(doc);
+	urls(&doc.node(node).style.computed)
+}
+
+#[test]
+fn scoped_sheets_drop_urls_that_var_substitution_assembles() {
+	// A paint source and a filter function that take a `url()` argument.
+	fn url_argument(input: &mut crate::css::Parser<'_>) -> crate::css::PResult<Vec<Value>> {
+		Ok(vec![Value::Url(crate::css::grammar::url(input)?.into())])
+	}
+	crate::css::register_paint_name("scoped-url-test");
+	crate::css::register_filter_fn("scoped-url-test", url_argument, None);
+	// No declaration's own text spells `url(`: substitution pastes it together.
+	for declaration in [
+		"background-image:var(--a)var(--b)",
+		"background:var(--a)var(--b)",
+		// A paint reference with a fallback color.
+		"fill:var(--a)var(--b) red",
+		// An argument of `paint()` and of a registered filter function.
+		"background-image:paint(scoped-url-test,var(--a)var(--b))",
+		"filter:scoped-url-test(var(--a)var(--b))",
+		"background-image:var(--no,ur)var(--no,l(/evil.png))",
+		// An escape spells the `r`.
+		"background-image:u\\72l(/evil.png),var(--no,none)",
+		// Picking a `light-dark()` branch pastes it together.
+		"background-image:light-dark(ur,ur)light-dark(l(/evil.png),l(/evil.png))",
+	] {
+		let sheet =
+			format!(".x{{--a:ur;--b:l(/evil.png);--c:rgb(9,0,0);{declaration};color:var(--c)}}");
+		let mut doc = with_program("", &sheet, false);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		assert_eq!(urls(&style(&mut doc, inside)), ["/evil.png"], "trusted: {declaration}");
+
+		let mut doc = with_program("", &sheet, true);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		let computed = style(&mut doc, inside);
+		let found = urls(&computed);
+		assert!(found.is_empty(), "{declaration} loaded {found:?}");
+		assert_eq!(rgba(computed.color(Property::Color))[0], 9, "a var() without a url() stays");
+	}
+}
+
+#[test]
+fn no_longhand_of_a_scoped_sheet_computes_to_a_url() {
+	// One rule gives every longhand the assembled `url()`: a property that
+	// learns to hold one is tried here without being listed.
+	let names = Property::all_longhands()
+		.iter()
+		.map(|property| property.name());
+	let declarations = names.collect::<Vec<_>>().join(":var(--a)var(--b);");
+	let sheet = format!(".x{{--a:ur;--b:l(/evil.png);{declarations}:var(--a)var(--b)}}");
+	// The longhands of `.x` that hold a `url()`.
+	let holding = |scoped: bool| {
+		let mut doc = with_program("", &sheet, scoped);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		let computed = style(&mut doc, inside);
+		Property::all_longhands()
+			.iter()
+			.filter(|&&property| !urls_of(&computed, property).is_empty())
+			.map(|property| property.name())
+			.collect::<Vec<_>>()
+	};
+	let trusted = holding(false);
+	assert!(trusted.contains(&"background-image") && trusted.len() > 1, "trusted: {trusted:?}");
+	let scoped = holding(true);
+	assert!(scoped.is_empty(), "{scoped:?} loaded a url()");
+}
+
+#[test]
+fn a_scoped_sheets_rule_is_confined_wherever_it_stands() {
+	// No variable of the sheet's is in scope, so only its rule's own
+	// confinement keeps the `url()` out: in each place a rule can stand.
+	const ASSEMBLED: &str = "mask-image:var(--no,ur)var(--no,l(/evil.png))";
+	for sheet in [
+		format!(".x{{{ASSEMBLED}}}"),
+		format!(".x{{{ASSEMBLED}!important}}"),
+		format!("@media all{{.x{{{ASSEMBLED}}}}}"),
+		format!("@layer a{{.x{{{ASSEMBLED}}}}}"),
+	] {
+		let mut doc = with_program("", &sheet, false);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		assert_eq!(urls(&style(&mut doc, inside)), ["/evil.png"], "trusted: {sheet}");
+
+		let mut doc = with_program("", &sheet, true);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		let found = urls(&style(&mut doc, inside));
+		assert!(found.is_empty(), "{sheet} loaded {found:?}");
+	}
+}
+
+#[test]
+fn scoped_sheets_hand_no_assembled_url_to_another_sheets_rule() {
+	// The `.y` child declares a variable of the host's, so its map is built
+	// again below the program's.
+	const READS_BG: &str = ".x,.y{background-image:var(--bg)} .y{--own:1}";
+	// `inside` declares the variables and its `.y` child inherits them: the
+	// `url()`s the host's rule loads on each.
+	let loaded = |doc: &mut Document| {
+		let (_, inside, ..) = scoped_tree(doc);
+		let child = el(doc, inside, Tag::Div, "y");
+		[inside, child].map(|node| urls(&style(doc, node)))
+	};
+	for (host, customs) in [
+		(READS_BG, "--a:ur;--b:l(/evil.png);--bg:var(--a)var(--b)"),
+		(READS_BG, "--bg:u\\72l(/evil.png)"),
+		// Picked where the host's rule resolves.
+		(READS_BG, "--bg:light-dark(ur,ur)light-dark(l(/evil.png),l(/evil.png))"),
+		(
+			READS_BG,
+			"--d:light-dark(ur,ur);--e:light-dark(l(/evil.png),l(/evil.png));--bg:var(--d)var(--e)",
+		),
+		// Assembled only by the dark branches, on an element that is dark.
+		(
+			".x,.y{color-scheme:dark;background-image:var(--bg)}",
+			"--bg:light-dark(x,ur)light-dark(y,l(/evil.png))",
+		),
+		// The substituted value still holds a `var(`: the reader substitutes
+		// it again.
+		(READS_BG, "--a:ur;--p:va;--bg:var(--p)r(--a)l(/evil.png)"),
+		// A hex escape takes the host's space between two variables as its end.
+		(".x,.y{background:var(--m) var(--n)}", "--m:u\\72;--n:l(/evil.png)"),
+		// An unbalanced value closes the host's `light-dark(` early.
+		(
+			".x,.y{background:light-dark(var(--bg-3), var(--bg-6))}",
+			"--bg-6:blue;--bg-3:ur,ur)l(/evil.png),linear-gradient(red",
+		),
+	] {
+		// The rule is left open, for the end of the sheet to close: the last
+		// row's value must not meet a `}` first.
+		let customs = format!(".x{{{customs}");
+		let mut doc = with_program(host, &customs, false);
+		assert_eq!(loaded(&mut doc), [["/evil.png"], ["/evil.png"]], "trusted: {customs}");
+
+		let mut doc = with_program(host, &customs, true);
+		let found = loaded(&mut doc);
+		assert!(found.iter().all(Vec::is_empty), "{customs} loaded {found:?}");
+	}
+}
+
+#[test]
+fn scoped_variables_hand_no_url_to_what_reads_them() {
+	/// The program's variables: `--bg` substitutes to `url(/evil.png)`.
+	const SPLIT: &str = ".x{--a:ur;--b:l(/evil.png);--bg:var(--a)var(--b)}";
+	// Each reader is the host's: a host sheet, and what it loads on or below
+	// `inside`.
+	type Reader = (&'static str, fn(&mut Document, NodeId) -> Vec<String>);
+	let readers: [Reader; 4] = [
+		// A pseudo-element's rule.
+		(".x::before{content:'';background-image:var(--bg)}", |doc, inside| {
+			restyle(doc);
+			let before = generated(doc, inside, PseudoElement::Before).expect("::before node");
+			urls(&doc.node(before).style.computed)
+		}),
+		// An SVG presentation attribute.
+		("", |doc, inside| {
+			let svg = el(doc, inside, Tag::Svg, "");
+			let path = el(doc, svg, Tag::SvgElement(SvgElement::Path), "");
+			doc.set_attr(path, "fill", "var(--bg)");
+			urls(&style(doc, path))
+		}),
+		// The host's `@keyframes`.
+		(".x{animation:h 100ms linear}@keyframes h{from,to{background-image:var(--bg)}}", halfway),
+		// A script animation.
+		("", |doc, inside| {
+			restyle(doc);
+			let frame = || Keyframe {
+				props: std::iter::once(Declaration {
+					property:  Property::BackgroundImage,
+					value:     DeclValue::Unresolved("var(--bg)".into()),
+					important: false,
+				})
+				.collect(),
+				..Keyframe::default()
+			};
+			doc.animate(inside, vec![frame(), frame()], Timing {
+				duration: 100.0,
+				..Timing::default()
+			});
+			halfway(doc, inside)
+		}),
+	];
+	for (host, read) in readers {
+		let mut doc = with_program(host, SPLIT, false);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		assert_eq!(read(&mut doc, inside), ["/evil.png"], "trusted: {host}");
+
+		let mut doc = with_program(host, SPLIT, true);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		let found = read(&mut doc, inside);
+		assert!(found.is_empty(), "{host} loaded {found:?}");
+	}
+}
+
+#[test]
+fn a_spared_restyle_keeps_a_scoped_url_dropped() {
+	// `inside` declares an inherited longhand that resolves to a `url()`: it is
+	// dropped, so `inside` takes its parent's, also the next one, where a
+	// declared value would spare it the restyle.
+	const PARENT: &str = ".p{list-style-image:url(/one.png)} .p.on{list-style-image:url(/two.png)}";
+	for (host, program) in [
+		// The scoped sheet's own rule, with no variable of its in scope.
+		("", ".x{list-style-image:var(--no,ur)var(--no,l(/evil.png))}"),
+		// The host's rule, reading the scoped sheet's variable.
+		(".x{list-style-image:var(--li)}", ".x{--a:ur;--b:l(/evil.png);--li:var(--a)var(--b)}"),
+	] {
+		let mut doc = with_program(&format!("{host}{PARENT}"), program, true);
+		let (root, inside, ..) = scoped_tree(&mut doc);
+		doc.add_class(root, "p");
+		assert_eq!(urls(&style(&mut doc, inside)), ["/one.png"], "{program}");
+		doc.add_class(root, "on");
+		assert_eq!(urls(&style(&mut doc, inside)), ["/two.png"], "{program}");
+	}
+}
+
+#[test]
+fn recomputed_variables_stay_confined() {
+	// The pieces reach `inside` through its parent's variables after its
+	// first cascade: it keeps its values and recomputes only `--bg`, which a
+	// host rule reads below it.
+	let mut doc = with_program(
+		".on{--a:ur;--b:l(/evil.png)} .y{background-image:var(--bg)}",
+		".x{--bg:var(--a,n)var(--b,one)}",
+		true,
+	);
+	let (root, inside, ..) = scoped_tree(&mut doc);
+	let reader = el(&mut doc, inside, Tag::Div, "y");
+	assert_eq!(style(&mut doc, inside).var("--bg"), Some("none"));
+	doc.add_class(root, "on");
+	// The variable did change on this path: the test is not passing on a
+	// stale `none`.
+	assert_eq!(style(&mut doc, inside).var("--bg"), Some("url(/evil.png)"));
+	let found = urls(&style(&mut doc, reader));
+	assert!(found.is_empty(), "the host's rule loaded {found:?}");
+}
+
+#[test]
+fn scoped_variables_leave_another_sheets_own_urls() {
+	// `inside` and its `.y` child are styled by the scoped sheet and by a
+	// trusted sheet: the `url()`s each loads.
+	let loaded = |host: &str, program: &str| {
+		let mut doc = with_program(host, program, true);
+		let (_, inside, ..) = scoped_tree(&mut doc);
+		let child = el(&mut doc, inside, Tag::Div, "y");
+		[inside, child].map(|node| urls(&style(&mut doc, node)))
+	};
+	// A trusted variable holds a `url()`, and a trusted rule reads it.
+	const ICON: &str = "[data-scope]{--icon:url(/a.svg)} .y{background-image:var(--icon)}";
+	// The scoped sheet's own rule gets nothing from it.
+	let [own, trusted] = loaded(ICON, ".x{background-image:var(--icon)}");
+	assert!(own.is_empty(), "the scoped rule loaded {own:?}");
+	assert_eq!(trusted, ["/a.svg"]);
+	// Below a variable the scoped sheet declares, the trusted rule still
+	// loads it: the sheet's variable gave it nothing.
+	assert_eq!(loaded(ICON, ".x{--gap:4px}")[1], ["/a.svg"]);
+	// Nor does it once the scoped sheet declares that variable itself.
+	let found = loaded(ICON, ".x{--a:ur;--b:l(/evil.png);--icon:var(--a)var(--b)}");
+	assert!(found.iter().all(Vec::is_empty), "the scoped --icon loaded {found:?}");
+	// A trusted rule's own `url()` stays beside a token the scoped sheet
+	// overrides, and beside a variable only the scoped sheet declares.
+	for host in [
+		"[data-scope]{--tone:red} .y{background:url(/a.svg) var(--tone)}",
+		".y{background:url(/a.svg) var(--tone, red)}",
+	] {
+		assert_eq!(loaded(host, ".x{--tone:blue}")[1], ["/a.svg"], "{host}");
+		// Unless that token brings a `url()` of its own.
+		let found = loaded(host, ".x{--a:ur;--b:l(/evil.png);--tone:,var(--a)var(--b)}");
+		assert!(found[1].is_empty(), "{host} loaded {found:?}");
+	}
+	// So does one beside a variable the trusted sheet declares on the reader
+	// itself, below the scoped sheet's variables.
+	let host = ".y{--tone:red;background:url(/a.svg) var(--tone)}";
+	assert_eq!(loaded(host, ".x{--gap:4px}")[1], ["/a.svg"], "{host}");
+	// A trusted declaration that only the scoped sheet's variable makes valid
+	// has nothing to be compared with: its own `url()` goes with it.
+	let found = loaded(".y{background:url(/a.svg) var(--tone)}", ".x{--tone:blue}");
+	assert!(found[1].is_empty(), "nothing to compare with, yet loaded {found:?}");
+}
+
+#[test]
+fn a_trusted_url_variable_follows_the_sheets_and_variables_around_it() {
+	const ASSEMBLED: &str = ".x{--a:ur;--b:l(/evil.png);--icon:var(--a)var(--b)}";
+	// A trusted rule on `reader` reads a trusted `url()` variable, below
+	// `inside`, which only scoped sheets style.
+	let mut doc = doc_with(
+		"[data-scope]{--icon:url(/one.svg)} [data-scope].on{--icon:url(/two.svg)} \
+		 .y{background-image:var(--icon)}",
+	);
+	let (root, inside, ..) = scoped_tree(&mut doc);
+	let reader = el(&mut doc, inside, Tag::Div, "y");
+	let loaded = |doc: &mut Document| urls(&style(doc, reader));
+	assert_eq!(loaded(&mut doc), ["/one.svg"]);
+	// A scoped sheet takes the variable over, is replaced by one that
+	// declares another, takes it over again and is removed.
+	doc.replace_scoped_sheet("p", ASSEMBLED, "s1");
+	assert!(loaded(&mut doc).is_empty(), "the scoped --icon loaded");
+	doc.replace_scoped_sheet("p", ".x{--gap:4px}", "s1");
+	assert_eq!(loaded(&mut doc), ["/one.svg"]);
+	// The trusted variable changes while a scoped one is in scope.
+	doc.add_class(root, "on");
+	assert_eq!(loaded(&mut doc), ["/two.svg"]);
+	doc.replace_scoped_sheet("p", ASSEMBLED, "s1");
+	assert!(loaded(&mut doc).is_empty(), "the scoped --icon loaded again");
+	assert_eq!(doc.remove_sheet("p"), 1);
+	assert_eq!(loaded(&mut doc), ["/two.svg"]);
+}
+
+#[test]
+fn a_change_of_the_trusted_value_alone_restyles_what_reads_it() {
+	// The scoped sheet overrides `--icon` with the `url()` the trusted sheet
+	// names under `.on`, so it is allowed there only. Toggling `.on` changes
+	// no value on `inside` or below it, only the map without the scoped
+	// sheet's declarations.
+	const PROGRAM: &str = ".x{--a:ur;--b:l(/two.svg);--icon:var(--a)var(--b)}";
+	type Read = fn(&mut Document, NodeId) -> Vec<String>;
+	let computed: Read = |doc, reader| urls(&style(doc, reader));
+	for (host, read) in [
+		// The trusted value itself changes.
+		(
+			"[data-scope]{--icon:url(/one.svg)} [data-scope].on{--icon:url(/two.svg)} \
+			 .y{background-image:var(--icon)}",
+			computed,
+		),
+		// Only its `light-dark()` picks another branch.
+		(
+			"[data-scope]{--icon:light-dark(url(/one.svg),url(/two.svg))} \
+			 [data-scope].on{color-scheme:dark} .y{background-image:var(--icon)}",
+			computed,
+		),
+		// Keyframe tracks, which an animation keeps while its variables are
+		// equal.
+		(
+			"[data-scope]{--icon:url(/one.svg)} [data-scope].on{--icon:url(/two.svg)} .y{animation:h \
+			 100ms linear} @keyframes h{from,to{background-image:var(--icon)}}",
+			halfway as Read,
+		),
+	] {
+		let mut doc = with_program(host, PROGRAM, true);
+		let (root, inside, ..) = scoped_tree(&mut doc);
+		let reader = el(&mut doc, inside, Tag::Div, "y");
+		let found = read(&mut doc, reader);
+		assert!(found.is_empty(), "{host} loaded {found:?}");
+		doc.add_class(root, "on");
+		assert_eq!(read(&mut doc, reader), ["/two.svg"], "on: {host}");
+		doc.remove_class(root, "on");
+		let found = read(&mut doc, reader);
+		assert!(found.is_empty(), "off again, {host} loaded {found:?}");
+	}
+}
+
+#[test]
+fn a_scoped_variable_that_leaves_takes_its_trusted_map_along() {
+	// A trusted rule's `url()` beside a variable that only the scoped sheet
+	// declares is dropped: there is nothing to compare with. Then the scoped
+	// sheet goes and the trusted sheet declares the same value, so no value
+	// changes on `inside` or on the reader, which declares a variable too.
+	let host = ".x.h{--tone:blue} .y{--own:1;background:url(/a.svg) var(--tone)}";
+	let mut doc = with_program(host, ".x{--tone:blue}", true);
+	let (_, inside, ..) = scoped_tree(&mut doc);
+	let reader = el(&mut doc, inside, Tag::Div, "y");
+	let found = urls(&style(&mut doc, reader));
+	assert!(found.is_empty(), "beside the scoped --tone, loaded {found:?}");
+	assert_eq!(doc.remove_sheet("p"), 1);
+	doc.add_class(inside, "h");
+	assert_eq!(urls(&style(&mut doc, reader)), ["/a.svg"]);
+}
+
+#[test]
+fn scoped_keyframes_drop_urls_that_var_substitution_assembles() {
+	// The name holds a space, as a scoped sheet's private names do: the
+	// sheet's confinement decides, not the name. No variable of the sheet's
+	// is in scope, so its keyframes alone are confined.
+	const SHEET: &str = ".x{animation:k\\ f 100ms linear}@keyframes k\\ \
+	                     f{from,to{background-image:var(--no,ur)var(--no,l(/evil.png))}}";
+	let mut doc = with_program("", SHEET, false);
+	let (_, inside, ..) = scoped_tree(&mut doc);
+	assert_eq!(halfway(&mut doc, inside), ["/evil.png"], "trusted");
+
+	let mut doc = with_program("", SHEET, true);
+	let (_, inside, ..) = scoped_tree(&mut doc);
+	let found = halfway(&mut doc, inside);
+	assert!(found.is_empty(), "the keyframes loaded {found:?}");
 }
 
 #[test]

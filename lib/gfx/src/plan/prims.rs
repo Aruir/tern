@@ -6,6 +6,16 @@ use crate::{
 	PreparedStroke,
 };
 
+#[cfg(test)]
+thread_local! {
+	/// Turns [`Canvas::push_raster`]'s split off, for tests to compare with.
+	pub static WHOLE_RASTERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Device px [`Canvas::push_raster`] must copy at least for its extra draws
+/// to pay.
+const MIN_BLIT_CORE: f32 = 65536.0;
+
 /// Changes a glyph item's damage identity when its opaque backing changes.
 pub(super) fn lcd_hash(hash: u64, surf: &Surf, cmd: &Cmd) -> u64 {
 	cfg_select! {
@@ -371,10 +381,7 @@ impl Canvas {
 	/// fractional transforms, masks, rounded clips and MSAA on the general path.
 	pub(super) fn blit_comp(&self, surf: &Surf, c: &Comp) -> bool {
 		// Unmasked layer or a linearly sampled image, respectively.
-		if c.params[1] != 0.0
-			|| !matches!(c.params[3], 0.0 | -1.0)
-			|| self.bufs.globals[surf.globals as usize / SLOT as usize].edge != 1.0
-		{
+		if c.params[1] != 0.0 || !matches!(c.params[3], 0.0 | -1.0) || !self.whole_pixels(surf) {
 			return false;
 		}
 		let shift = c.m.w_axis.truncate().truncate();
@@ -392,6 +399,14 @@ impl Canvas {
 		let bounds = c.src + shift;
 		let clip = c.params[2].to_bits();
 		surf.pixel_aligned(bounds) && self.square_clips_contain(clip, bounds)
+	}
+
+	/// Whether a pixel of `surf` lying inside an edge is covered in full: one
+	/// sample a pixel, and a coverage ramp a pixel wide or, with
+	/// anti-aliasing off, a step. MSAA stays on the general path.
+	fn whole_pixels(&self, surf: &Surf) -> bool {
+		let edge = self.bufs.globals[surf.globals as usize / SLOT as usize].edge;
+		edge == 1.0 || (surf.single_sample && edge == HARD_EDGE)
 	}
 
 	/// At pixel-aligned edges every covered pixel center lies at least half a
@@ -512,6 +527,97 @@ impl Canvas {
 		let idx = self.bufs.comps.len() as u32;
 		self.bufs.comps.push(comp);
 		surf.add_draw(pipe, tex, idx..idx + 1, bounds);
+	}
+
+	/// [`Self::push_comp`] for a raster under rounded clips: the pixels no
+	/// clip edge or corner reaches are copied by [`Pipe::CompBlit`], and only
+	/// the strips around them shade the clip chain. A pane's composite covers
+	/// most of the window; walking its rounded clip in every pixel took half
+	/// a frame's GPU time on a Mali-G52.
+	pub(super) fn push_raster(&mut self, surf: &mut Surf, comp: Comp, tex: Tex) {
+		let Some(core) = self.blit_core(surf, &comp) else {
+			self.push_comp(surf, comp, Pipe::Comp(BlendMode::Normal), tex);
+			return;
+		};
+		let outer = comp.quad;
+		let strips = [
+			Rect::new(outer.x, outer.y, outer.w, core.y - outer.y),
+			Rect::new(outer.x, core.bottom(), outer.w, outer.bottom() - core.bottom()),
+			Rect::new(outer.x, core.y, core.x - outer.x, core.h),
+			Rect::new(core.right(), core.y, outer.right() - core.right(), core.h),
+		];
+		for quad in strips {
+			if quad.w > 0.0 && quad.h > 0.0 {
+				self.push_comp(surf, Comp { quad, ..comp }, Pipe::Comp(BlendMode::Normal), tex);
+			}
+		}
+		let mut copy = Comp { quad: core, ..comp };
+		copy.params[0] *= surf.alpha;
+		let bounds = project_bounds(&copy.m, &core).unwrap_or(surf.bounds);
+		surf.touch(bounds);
+		let idx = self.bufs.comps.len() as u32;
+		self.bufs.comps.push(copy);
+		surf.add_draw(Pipe::CompBlit, tex, idx..idx + 1, bounds);
+	}
+
+	/// The part of `c`'s source (its local px, on `surf`'s pixel grid) that
+	/// every clip and source edge covers fully, for an unmasked, untransformed
+	/// raster [`Self::blit_comp`] turns down. `None` where splitting it off
+	/// would not pay.
+	fn blit_core(&self, surf: &Surf, c: &Comp) -> Option<Rect> {
+		#[cfg(test)]
+		if WHOLE_RASTERS.get() {
+			return None;
+		}
+		if c.params[1] != 0.0
+			|| c.params[3] != 0.0
+			|| c.shape != Rect::ZERO
+			|| !self.whole_pixels(surf)
+		{
+			return None;
+		}
+		let shift = c.m.w_axis.truncate().truncate();
+		if c.m != Mat4::from_translation(shift.extend(0.0)) || !c.quad.contains_rect(&c.src) {
+			return None;
+		}
+		if self.blit_comp(surf, c) {
+			return None;
+		}
+		let bounds = c.src + shift;
+		let (mut lo, mut hi) = (bounds.origin(), bounds.max());
+		let mut clip = c.params[2].to_bits();
+		while clip != NONE {
+			let at = clip as usize;
+			let record = self.bufs.data[at + 3];
+			if record[0] > 0.5 {
+				return None;
+			}
+			// Between its corners' rows a rounded rect is its box.
+			let rect = Rect::from(self.bufs.data[at]);
+			let ([_, tl, _, tr], [_, br, _, bl]) = (self.bufs.data[at + 1], self.bufs.data[at + 2]);
+			lo = lo.max(rect.origin() + Vec2::new(0.0, tl.max(tr)));
+			hi = hi.min(rect.max() - Vec2::new(0.0, br.max(bl)));
+			let parent = record[1].to_bits();
+			if parent >= clip {
+				break;
+			}
+			clip = parent;
+		}
+		// Whole pixels inside every edge: their centers lie past its ramp,
+		// also where rounding put a grid line a hair to either side.
+		let slack = Vec2::splat(1e-3);
+		let lo = ((lo - surf.origin) * surf.scale - slack).ceil();
+		let hi = ((hi - surf.origin) * surf.scale + slack).floor();
+		let size = hi - lo;
+		let whole = Vec2::from(c.src.size()) * surf.scale;
+		if !(size.x >= 1.0 && size.y >= 1.0)
+			|| size.x * size.y < MIN_BLIT_CORE.max(0.5 * whole.x * whole.y)
+		{
+			return None;
+		}
+		let lo = lo / surf.scale + surf.origin - shift;
+		let hi = hi / surf.scale + surf.origin - shift;
+		Some(Rect::new(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y))
 	}
 
 	/// Pushes `rect`/`radii` intersected with the current clip. A nested clip

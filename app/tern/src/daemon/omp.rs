@@ -8,8 +8,10 @@
 //! each answered under its ticket ([`OmpReply::Posted`]) in whatever order
 //! they finish. From [`super::wire::CARLY_LEVEL`] the daemon also hosts the
 //! window's Carly ([`OmpRequest::Agent`], [`OmpReply::Agent`]): one per user
-//! and window key, parked when her holder goes. Built on every target: the
-//! window side runs everywhere.
+//! and window key, parked when her holder goes. From
+//! [`super::wire::OMP_USAGE_LEVEL`] it runs `omp usage --json` for a
+//! window's usage widgets ([`OmpRequest::Usage`]). Built on every target:
+//! the window side runs everywhere.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -29,6 +31,15 @@ pub enum OmpRequest {
 		body:       Value,
 		/// How long omp may take to answer, in milliseconds.
 		timeout_ms: u64,
+	},
+	/// Run `omp usage --json` on the host, answered by [`OmpReply::Posted`]
+	/// under `ticket` with what it prints (level
+	/// [`super::wire::OMP_USAGE_LEVEL`]).
+	Usage {
+		/// What the answer names (the window picks it).
+		ticket: u64,
+		/// Drop omp's cached reports first (`omp usage invalidate`).
+		fresh:  bool,
 	},
 	/// Drop `ticket`'s answer (best effort: omp still finishes it).
 	Cancel {

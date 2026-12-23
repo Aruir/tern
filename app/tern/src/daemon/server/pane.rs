@@ -261,6 +261,7 @@ impl Pane {
 				hibernated,
 				can_sleep,
 				keep_awake: self.keep_awake,
+				settled: false,
 			};
 		}
 		let screen = self.term.screen();
@@ -290,6 +291,7 @@ impl Pane {
 			hibernated,
 			can_sleep,
 			keep_awake: self.keep_awake,
+			settled: self.attention.settled(screen, Instant::now()),
 		}
 	}
 

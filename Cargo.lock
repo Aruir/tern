@@ -7608,6 +7608,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "stencil-deps",
  "stencil-i18n",
  "stencil-os",
  "stencil-thread",
@@ -8879,6 +8880,7 @@ version = "0.1.0"
 dependencies = [
  "flume",
  "libc",
+ "libloading",
  "objc2-core-foundation",
  "objc2-io-kit",
  "parking_lot",
@@ -8888,6 +8890,7 @@ dependencies = [
  "stencil-os",
  "stencil-thread",
  "sysinfo",
+ "tempfile",
  "tracing",
  "windows-sys 0.61.2",
 ]
@@ -9280,6 +9283,7 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "flume",
+ "libc",
  "stencil-cfg",
  "stencil-color",
  "stencil-encoding",
@@ -9957,7 +9961,9 @@ dependencies = [
  "tern-icons",
  "tern-sdk",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
+ "windows-sys 0.61.2",
  "xutf",
 ]
 
@@ -10068,6 +10074,7 @@ dependencies = [
  "regex",
  "regex-automata",
  "serde_json",
+ "stencil-diff",
  "stencil-filetype",
  "stencil-i18n",
  "stencil-os",

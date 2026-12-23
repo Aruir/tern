@@ -1040,4 +1040,57 @@ mod tests {
 		assert!(svg.contains(r#"d="M235.9 13.0L240.0 1.0" fill="none""#), "{svg}");
 		assert!(svg.contains(r#"vector-effect="non-scaling-stroke""#), "{svg}");
 	}
+
+	#[cfg(native)]
+	#[test]
+	fn footer_keycaps_follow_host_provided_keys() {
+		use tern_plugins::replica::{Script, UiOp, cap::Caps};
+
+		let shared = shared(false, None);
+		let snap = Arc::new(Snapshot {
+			seq:    1,
+			procs:  vec![proc(1, None, "init", 0.0)],
+			totals: Totals::default(),
+			took:   Duration::ZERO,
+		});
+		shared.borrow_mut().sample(Some(&snap));
+		shared.borrow_mut().refresh();
+
+		let caps = Caps::default();
+		caps.grant("procs", Rc::new(ProcsCap::new(shared, Signal::default())));
+		let access = Access::new("procs.ui", "ui.luau", 0, Some(1), vec!["procs".into()]);
+		let script = Script::with_caps(super::super::UI.script(), caps.lease(access)).unwrap();
+		let labels = super::super::labels();
+		let ops = script.model(true, &labels).unwrap();
+
+		let texts_under = |ops: &[UiOp], prefix: &str| -> Vec<String> {
+			ops.iter()
+				.filter_map(|op| match op {
+					UiOp::Text(k, v) if k.starts_with(prefix) => Some(v.clone()),
+					_ => None,
+				})
+				.collect()
+		};
+		let quit_caps = texts_under(&ops, "root/foot/quit/k");
+		let force_caps = texts_under(&ops, "root/foot/force/k");
+		if cfg!(any(target_os = "windows", target_os = "linux", target_os = "android")) {
+			assert!(quit_caps.contains(&String::from("Backspace")), "{quit_caps:?}");
+			assert!(!quit_caps.contains(&String::from("⌫")), "{quit_caps:?}");
+			assert!(force_caps.contains(&String::from("Ctrl")), "{force_caps:?}");
+			assert!(force_caps.contains(&String::from("Backspace")), "{force_caps:?}");
+			assert!(!force_caps.contains(&String::from("⌘")), "{force_caps:?}");
+		} else {
+			assert!(quit_caps.contains(&String::from("⌫")), "{quit_caps:?}");
+			assert!(force_caps.contains(&String::from("⌘")), "{force_caps:?}");
+		}
+
+		let updated = script
+			.model(false, &json!({ "keys": { "quit": ["Del"], "forceQuit": ["Alt", "Del"] } }))
+			.unwrap();
+		let quit_updated = texts_under(&updated, "root/foot/quit/k");
+		let force_updated = texts_under(&updated, "root/foot/force/k");
+		assert!(quit_updated.contains(&String::from("Del")), "{quit_updated:?}");
+		assert!(force_updated.contains(&String::from("Alt")), "{force_updated:?}");
+		assert!(force_updated.contains(&String::from("Del")), "{force_updated:?}");
+	}
 }

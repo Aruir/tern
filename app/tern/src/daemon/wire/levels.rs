@@ -201,13 +201,32 @@ use super::*;
 /// 91: [`ClientInfo::controls`] in [`Inspect`] ([`CONTROL_WINDOWS_LEVEL`]).
 /// 92: local windows learn their live PTY children in [`Reply::Synced`]
 /// ([`CHILD_PID_LEVEL`]).
+/// 93: a restarted pane may reopen itself, going on with what it runs
+/// ([`Spawn::reopens`] in [`Request::RestartPane`]).
+/// 94: [`Event::StatusChanged`], and whether a pane's question was answered
+/// ([`PaneInfo::settled`]).
+/// 95: omp sessions run `omp usage --json` for the usage widgets
+/// ([`super::super::omp::OmpRequest::Usage`], [`OMP_USAGE_LEVEL`]).
+/// 96: a mirror nobody viewed no longer keeps a window's programs running
+/// as it closes for good, and windows hear who does
+/// ([`Request::FollowViewers`], [`Request::Viewed`], [`Reply::Viewers`],
+/// [`VIEWERS_LEVEL`]).
 ///
 /// Bumped when a message, a field or a value is added, or a peer starts
 /// relying on new behavior, never a gate: peers of different levels serve
 /// each other, skipping what they do not know (the compatibility notes in
 /// `proto/daemon.proto`), and a window compares the daemon's to tell the
 /// user it is behind.
-pub const VERSION: u32 = 92;
+pub const VERSION: u32 = 96;
+
+/// The first level whose windows say that their user viewed them
+/// ([`Request::Viewed`]) and whose daemons tell who does
+/// ([`Reply::Viewers`]).
+pub const VIEWERS_LEVEL: u32 = 96;
+
+/// The first level whose daemons run `omp usage --json` for a window
+/// ([`super::super::omp::OmpRequest::Usage`]).
+pub const OMP_USAGE_LEVEL: u32 = 95;
 
 /// The first level whose local windows receive a pane's live PTY child PID.
 pub const CHILD_PID_LEVEL: u32 = 92;

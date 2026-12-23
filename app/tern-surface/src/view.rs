@@ -157,6 +157,7 @@ mod queries;
 mod state;
 #[cfg(test)]
 mod tests;
+mod unfold;
 mod walk;
 
 pub(crate) use self::{
@@ -2115,6 +2116,10 @@ pub(crate) struct Scrolling {
 	/// A screen reveal or rewind selection waiting for its block to be drawn
 	/// ([`repin`]).
 	pin:            Option<Pin>,
+	/// The fold the user flipped, while it settles ([`State::folded`]).
+	unfold:         Option<unfold::Unfold>,
+	/// It settled, and the host has yet to hear ([`View::take_fold_settled`]).
+	unfolded:       bool,
 	/// The host find's current match ([`View::set_hit`]).
 	pub(crate) hit: Option<find::Found>,
 }

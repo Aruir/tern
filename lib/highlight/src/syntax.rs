@@ -1461,6 +1461,35 @@ contexts:
 	}
 
 	#[test]
+	fn nix_string_escapes_keep_the_string_open() {
+		for escape in [r#"\""#, r"\\", r"\${HOME}", "$${HOME}"] {
+			let code = format!("{{\n  a = \"x {escape} y\n    tail\";\n  b = true;\n}}\n");
+			assert_eq!(token_at("nix", &code, 2, "tail"), Some(Token::String), "{escape}");
+			assert_eq!(token_at("nix", &code, 3, "true"), Some(Token::Constant), "{escape}");
+		}
+		for escape in ["''$", "''${HOME}", "'''", r"''\n", r"''\'", "$${HOME}"] {
+			let code = format!("{{\n  a = ''\n    x {escape} y\n    tail\n  '';\n  b = true;\n}}\n");
+			assert_eq!(token_at("nix", &code, 3, "tail"), Some(Token::String), "{escape}");
+			assert_eq!(token_at("nix", &code, 5, "true"), Some(Token::Constant), "{escape}");
+		}
+		let code = "a = ''x ${pkgs} y''; b = ''''; c = true;\n";
+		assert_eq!(token_at("nix", code, 0, "pkgs"), Some(Token::Variable));
+		assert_eq!(token_at("nix", code, 0, " y"), Some(Token::String));
+		assert_eq!(token_at("nix", code, 0, "true"), Some(Token::Constant));
+		for code in ["a = \"$${HOME}\";\n", "a = ''$${HOME}'';\n"] {
+			assert_eq!(token_at("nix", code, 0, "HOME"), Some(Token::String), "{code}");
+		}
+		let code = "a = \"${f { x = c.${s}; } pkgs} y\"; b = true;\n";
+		assert_eq!(token_at("nix", code, 0, "pkgs"), Some(Token::Variable));
+		assert_eq!(token_at("nix", code, 0, " y"), Some(Token::String));
+		assert_eq!(token_at("nix", code, 0, "true"), Some(Token::Constant));
+		// An escaped line end.
+		let code = "a = ''\n  x ''\\\n  tail\n'';\nb = true;\n";
+		assert_eq!(token_at("nix", code, 2, "tail"), Some(Token::String));
+		assert_eq!(token_at("nix", code, 4, "true"), Some(Token::Constant));
+	}
+
+	#[test]
 	fn highlights_mermaid_vendored_syntax() {
 		assert!(lookup("mmd").is_some());
 		let code = "graph TD\n  A[\"Start\"] --> B\n  %% note\n";

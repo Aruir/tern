@@ -263,9 +263,15 @@ fn escape(b: &[u8], flush: bool) -> Step {
 			None if flush => Step::Took(2, None),
 			None => Step::Wait,
 		},
-		0x1b => match escape(&b[1..], flush) {
-			Step::Wait => Step::Wait,
-			Step::Took(n, key) => Step::Took(n + 1, key.map(|k| Key { alt: true, text: None, ..k })),
+		0x1b => match b.get(2).copied() {
+			None if !flush => Step::Wait,
+			Some(b'[' | b'O') => match escape(&b[1..], flush) {
+				Step::Wait => Step::Wait,
+				Step::Took(n, key) => {
+					Step::Took(n + 1, key.map(|k| Key { alt: true, text: None, ..k }))
+				},
+			},
+			_ => Step::Took(2, Some(Key { alt: true, ..Key::named("escape") })),
 		},
 		_ => match decode(&b[1..], flush) {
 			Step::Wait => Step::Wait,
@@ -346,6 +352,9 @@ fn csi_key(params: &[u8], fin: u8) -> Option<Key> {
 	let num = |i: usize| f.get(i).and_then(|v| v.first()).copied().unwrap_or(0);
 	let mods = num(1).max(1);
 	match fin {
+		// A cursor position report, unless it reads as F3 with modifiers
+		// (`CSI 1;mods R`), which tmux and xterm send.
+		b'R' if num(0) != 1 || !(2..=16).contains(&mods) => None,
 		b'A' | b'B' | b'C' | b'D' | b'H' | b'F' | b'E' | b'P' | b'Q' | b'R' | b'S' => {
 			let name = match fin {
 				b'A' => "up",
@@ -363,6 +372,7 @@ fn csi_key(params: &[u8], fin: u8) -> Option<Key> {
 			Some(Key::named(name).with_mods(mods))
 		},
 		b'Z' => Some(Key { shift: true, ..Key::named("tab") }.with_mods(mods)),
+		b'~' if num(0) == 27 => other_key(num(2), mods),
 		b'~' => tilde(num(0)).map(|name| Key::named(name).with_mods(mods)),
 		b'u' => kitty(&f, mods),
 		_ => None,
@@ -400,6 +410,41 @@ const fn tilde(n: u32) -> Option<&'static str> {
 		34 => "f20",
 		_ => return None,
 	})
+}
+
+/// The key of a `CSI 27;mods;code ~` (`modifyOtherKeys`) sequence.
+fn other_key(code: u32, mods: u32) -> Option<Key> {
+	let named = match code {
+		27 => "escape",
+		13 => "enter",
+		9 => "tab",
+		127 | 8 => "backspace",
+		32 => "space",
+		_ => {
+			if code < 32 || (0x7f..0xa0).contains(&code) || (57344..=63743).contains(&code) {
+				return None;
+			}
+			let ch = char::from_u32(code)?;
+			let name: String = ch.to_lowercase().collect();
+			let mut buf = [0u8; 4];
+			let upper = name.as_bytes() != ch.encode_utf8(&mut buf).as_bytes();
+			let mut key = Key::named(name).with_mods(mods);
+			key.shift |= upper;
+			if !key.ctrl && !key.alt && !key.meta {
+				key.text = Some(if key.shift {
+					ch.to_uppercase().collect()
+				} else {
+					ch.to_string()
+				});
+			}
+			return Some(key);
+		},
+	};
+	let mut key = Key::named(named).with_mods(mods);
+	if code == 32 && !key.ctrl && !key.alt && !key.meta {
+		key.text = Some(" ".into());
+	}
+	Some(key)
 }
 
 /// A kitty `CSI code[:alt…][;mods[:event]][;text] u` key.

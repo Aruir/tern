@@ -401,12 +401,11 @@
 		--md-tab: var(--sf-tab);
 		--md-split-at: calc(112 * var(--sf-cw));
 	}
-	/* and are code: the terminal's thickening and cell width (a sheet setting its own size resets the
-	   spacing, which fits --sf-fs only) */
+	/* and are code: the terminal's cell width (a sheet setting its own size resets the spacing, which
+	   fits --sf-fs only); its thickening is markdown.css's */
 	.sf-md .md .code pre,
 	.sf-md .md :is(.mfig-src, .mmd-fallback) {
 		letter-spacing: var(--sf-ls, 0);
-		-stencil-font-thicken: var(--tv-thicken, none);
 	}
 	.sf-md .md .code pre {
 		padding: 10px 12px;

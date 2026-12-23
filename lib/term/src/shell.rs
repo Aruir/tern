@@ -245,6 +245,8 @@ const SCRIPTS: &[(&str, &str)] = &[
 	// Sourced after the integration when they apply ([`nu_command`]).
 	("nu/ssh.nu", include_str!("../shell/nu/ssh.nu")),
 	("nu/acp.nu", include_str!("../shell/nu/acp.nu")),
+	// Read by the zsh and bash integrations.
+	("git/aliases.sh", include_str!("../shell/git/aliases.sh")),
 	// Run by every shell's `ssh` function; it keeps what each host got next to
 	// itself, in `ssh/hosts`.
 	("ssh/ssh.sh", include_str!("../shell/ssh/ssh.sh")),
@@ -2651,6 +2653,142 @@ exit
 		assert_eq!(output.matches("PAGER=[cat]").count(), 2, "{output:?}");
 		let _ = fs::remove_dir_all(&home);
 		let _ = fs::remove_dir_all(&integration);
+	}
+
+	/// What `shell` writes for `input` typed in a home with these git `aliases`
+	/// and `config`, where `git` prints the pager it was given and an ERR trap
+	/// tells when it fires; `None` without the shell or git.
+	fn run_git_aliases(
+		shell: &str,
+		name: &str,
+		aliases: &str,
+		config: &str,
+		rc: &str,
+		input: &str,
+	) -> Option<String> {
+		which("git")?;
+		if !Path::new(shell).exists() {
+			return None;
+		}
+		let integration = scratch(&format!("{}-{name}", &shell[5..]));
+		install(&integration).expect("install");
+		let home = scratch(&format!("{}-{name}-home", &shell[5..]));
+		fs::create_dir_all(home.join("bin")).expect("create home");
+		fs::write(home.join(".gitconfig"), format!("[alias]\n{aliases}{config}"))
+			.expect("write .gitconfig");
+		let script = format!(
+			"TERN_LENSES=1\nPATH=$HOME/bin:$PATH\nexport GIT_CONFIG_NOSYSTEM=1\ngit() {{ echo \
+			 \"PAGER=[${{GIT_PAGER-unset}}]\"; }}\nalias g=git\ntrap 'echo ERR_FIRED' ERR\n{rc}",
+		);
+		let file = if shell.ends_with("zsh") {
+			".zshrc"
+		} else {
+			".bashrc"
+		};
+		fs::write(home.join(file), script).expect("write rc");
+		let external = home.join("bin/git-ext");
+		fs::write(&external, "#!/bin/sh\n").expect("write git-ext");
+		#[cfg(unix)]
+		{
+			use std::os::unix::fs::PermissionsExt;
+			fs::set_permissions(&external, fs::Permissions::from_mode(0o755)).expect("chmod");
+		}
+		let output = run_shell(shell, &[], &home, &home, &integration, input, "enabled");
+		let _ = fs::remove_dir_all(&home);
+		let _ = fs::remove_dir_all(&integration);
+		// Only before the output mark: the prompt hooks are not under test.
+		let fired = "ERR_FIRED\r\n\x1b]133;C;";
+		assert!(!output.contains(fired), "{shell} fired the ERR trap: {output:?}");
+		Some(output)
+	}
+
+	#[test]
+	fn git_aliases_are_reported_expanded_and_hinted() {
+		// `git st` runs `git status`, which only git knows. The builtin `log`
+		// cannot be aliased, git runs a `git-ext` on PATH rather than the alias
+		// `ext`, `!` aliases are shell commands, and lines with lists are left
+		// alone. A name with no alias (`nope`) must not fire the user's ERR trap.
+		let aliases = "\tst = status\n\ts = st\n\tdw = diff -w --color\n\tlog = status\n\text = log \
+		               --oneline\n\tsh = !echo\n";
+		let input = "git st\ngit s -sb\ngit dw\ng st\ngit log\ngit ext\ngit sh\ngit st; true\ngit \
+		             nope\nexit\n";
+		for shell in ["/bin/zsh", "/bin/bash"] {
+			let Some(output) = run_git_aliases(shell, "git-alias", aliases, "", "", input) else {
+				continue;
+			};
+			for mark in [
+				r"cmdline=git\ st;cmdline_expanded=git\ status",
+				r"cmdline=git\ s\ -sb;cmdline_expanded=git\ status\ -sb",
+				r"cmdline=git\ dw;cmdline_expanded=git\ diff\ -w\ --color",
+				r"cmdline=g\ st;cmdline_expanded=git\ status",
+				r"cmdline=git\ log",
+				r"cmdline=git\ ext",
+				r"cmdline=git\ sh",
+				r"cmdline=git\ st\;\ true",
+				r"cmdline=git\ nope",
+			] {
+				let mark = format!("\x1b]133;C;{mark}\x07");
+				assert!(output.contains(&mark), "{shell} did not report {mark:?}:\n{output:?}");
+			}
+			// `dw` and `log` run `diff` and `log`, which page.
+			assert_eq!(output.matches("PAGER=[cat]").count(), 2, "{shell}: {output:?}");
+		}
+	}
+
+	/// The pager each git command in [`run_git_aliases`]'s `output` was given,
+	/// in order.
+	fn alias_pagers(output: &str) -> Vec<&str> {
+		output
+			.split("PAGER=[")
+			.skip(1)
+			.filter_map(|rest| rest.split_once(']'))
+			.map(|(pager, _)| pager)
+			.collect()
+	}
+
+	#[test]
+	fn git_aliases_keep_their_pager_unless_a_lens_shows_their_output() {
+		// The lenses read neither custom formats, nor changes beside `--graph`
+		// lanes, nor word diffs, nor what the shell has yet to expand.
+		let aliases = concat!(
+			"\tlg = log --graph --oneline --all\n",
+			"\tlast = log -5 --stat --author='A B'\n",
+			"\tbr = branch -vv\n",
+			"\tsl = stash list\n",
+			"\tfmt = log --graph --format=format:%h\n",
+			"\tgs = log --graph --stat\n",
+			"\twd = diff --word-diff\n",
+			"\tsc = shortlog -sn\n",
+		);
+		let input = "git lg\ngit last\ngit br\ngit sl\ngit sc\ngit fmt\ngit gs\ngit wd\ngit lg \
+		             --stat\ngit lg --pretty=%h\ngit lg $opts\nexit\n";
+		for shell in ["/bin/zsh", "/bin/bash"] {
+			let Some(output) = run_git_aliases(shell, "git-pager", aliases, "", "", input) else {
+				continue;
+			};
+			let expected = [&["cat"; 5][..], &["unset"; 6][..]].concat();
+			assert_eq!(alias_pagers(&output), expected, "{shell}: {output:?}");
+		}
+	}
+
+	#[test]
+	fn git_aliases_keep_their_pager_when_settings_change_what_a_lens_reads() {
+		// `format.pretty` reformats a plain log and `column.ui` the branches, an
+		// external diff tool prints its own, and `git.stash` is a lens turned
+		// off; `--oneline` overrides `format.pretty`.
+		let aliases = "\tl = log\n\tlo = log --oneline\n\tbr = branch\n\tdw = diff -w\n\tdi = diff \
+		               --no-ext-diff\n\tsl = stash list\n";
+		let config =
+			"[format]\n\tpretty = %h %s\n[column]\n\tui = auto\n[diff]\n\texternal = difft\n";
+		let input = "git l\ngit lo\ngit br\ngit dw\ngit di\ngit sl\nexit\n";
+		let rc = "TERN_LENSES_OFF='git.blame git.stash'\n";
+		for shell in ["/bin/zsh", "/bin/bash"] {
+			let Some(output) = run_git_aliases(shell, "git-config", aliases, config, rc, input) else {
+				continue;
+			};
+			let expected = ["unset", "cat", "unset", "unset", "cat", "unset"];
+			assert_eq!(alias_pagers(&output), expected, "{shell}: {output:?}");
+		}
 	}
 
 	#[test]

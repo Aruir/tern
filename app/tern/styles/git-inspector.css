@@ -367,7 +367,7 @@
 			margin-left: 2px;
 		}
 	}
-	/* the Files pane's Changes tab while the title bar over the pane names the view (view/files/band.rs): no ± */
+	/* The Files pane's view switcher already shows the Changes glyph. */
 	.ft.tabs :scope .ki-eyebrow > .ico {
 		display: none;
 	}
@@ -1398,6 +1398,25 @@
 			.bin {
 				color: var(--t4);
 			}
+		}
+		.ki-badges {
+			display: flex;
+			flex: 0 1 auto;
+			min-width: 0;
+			max-width: min(112px, 30%);
+			gap: 4px;
+			overflow: hidden;
+		}
+		.ki-badge {
+			min-width: 0;
+			overflow: hidden;
+			white-space: nowrap;
+			text-overflow: ellipsis;
+			padding: 2px 4px;
+			border-radius: 4px;
+			background: var(--fill-2);
+			color: var(--t2);
+			font: 500 11px/14px var(--sans);
 		}
 		.ki-row .ki-cb {
 			margin-right: -1px;

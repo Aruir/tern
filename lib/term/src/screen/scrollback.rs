@@ -32,6 +32,7 @@
 use std::{
 	cell::{OnceCell, RefCell},
 	collections::VecDeque,
+	ops::Range,
 };
 
 use prost::{Message as _, encoding::encoded_len_varint};
@@ -691,19 +692,41 @@ impl Scrollback {
 			.chain(self.hot)
 	}
 
-	/// The index of the newest line matching `pred`. Like
-	/// [`Scrollback::visit`] it decodes a cold page not unpacked already for
-	/// the search only, and it stops at the first match, so a match near the
-	/// end costs a page at most.
-	pub(crate) fn rposition(&self, mut pred: impl FnMut(&Line) -> bool) -> Option<usize> {
-		if let Some(at) = self.hot.iter().rposition(&mut pred) {
-			return Some(self.cold() + at);
+	/// The index of the newest line matching `pred`
+	/// ([`Scrollback::rposition_in`]).
+	pub(crate) fn rposition(&self, pred: impl FnMut(&Line) -> bool) -> Option<usize> {
+		self.rposition_in(0..self.len(), pred)
+	}
+
+	/// The index of the newest line among those at `range` matching `pred`.
+	/// Like [`Scrollback::visit`] it decodes a cold page not unpacked already
+	/// for the search only, and it stops at the first match, so a match near
+	/// the end costs a page at most.
+	pub(crate) fn rposition_in(
+		&self,
+		range: Range<usize>,
+		mut pred: impl FnMut(&Line) -> bool,
+	) -> Option<usize> {
+		let cold = self.cold();
+		let hot = |index: usize| index.saturating_sub(cold).min(self.hot.len());
+		let (from, to) = (hot(range.start), hot(range.end));
+		if from < to
+			&& let Some(at) = self.hot.range(from..to).rposition(&mut pred)
+		{
+			return Some(cold + from + at);
 		}
-		for (i, page) in self.pages.iter().enumerate().rev() {
-			let from = if i == 0 { self.skip } else { 0 };
+		// Where the range's cold lines sit among the pages' slots.
+		let (start, end) = (range.start.min(cold) + self.skip, range.end.min(cold) + self.skip);
+		if start >= end {
+			return None;
+		}
+		let pages = self.pages.iter().enumerate();
+		for (i, page) in pages.take(end.div_ceil(PAGE)).skip(start / PAGE).rev() {
+			let from = start.saturating_sub(i * PAGE);
+			let to = (end - i * PAGE).min(PAGE);
 			let found = match page.lines.get() {
-				Some(lines) => lines[from..].iter().rposition(&mut pred),
-				None => page.unpack()[from..].iter().rposition(&mut pred),
+				Some(lines) => lines[from..to].iter().rposition(&mut pred),
+				None => page.unpack()[from..to].iter().rposition(&mut pred),
 			};
 			if let Some(at) = found {
 				return Some(i * PAGE + from + at - self.skip);
@@ -1430,6 +1453,12 @@ mod tests {
 		assert_eq!(sb.rposition(|l| l.surface == tag(2)), None, "dropped lines are gone");
 		let tenth = |l: &Line| l.surface.is_some_and(|s| s.get().is_multiple_of(10));
 		assert_eq!(sb.rposition(tenth), kept.iter().rposition(|&n| (n + 1).is_multiple_of(10)));
+		// Only among the lines asked for, whatever pages they start and end in.
+		let len = kept.len();
+		for range in [0..0, 0..4, 3..PAGE, 7..PAGE * 2 + 3, PAGE * 3..len - 2, len - 3..len] {
+			let want = range.clone().rfind(|&i| (kept[i] + 1).is_multiple_of(10));
+			assert_eq!(sb.rposition_in(range.clone(), tenth), want, "{range:?}");
+		}
 	}
 
 	#[test]

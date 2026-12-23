@@ -34,13 +34,15 @@ local PHONE_ROW_HEIGHT = 56
 local PROJECTED_ROWS = 500
 local STEPS = table.freeze({ "up", "down", "home", "end", "pageup", "pagedown" })
 local FILTER_KEYS = table.freeze({ down = "table", enter = "table", escape = "clear" })
-local QUIT_KEYS = table.freeze({ "⌫" })
-local FORCE_KEYS = table.freeze({ "⌘", "⌫" })
+local DEFAULT_QUIT_KEYS = table.freeze({ "⌫" })
+local DEFAULT_FORCE_KEYS = table.freeze({ "⌘", "⌫" })
 local SWIPE = table.freeze({ left = "quit", reveal = table.freeze({ left = 160 }), commit = 0.6 })
 local CLOSE = table.freeze({ left = "quit", reveal = table.freeze({ left = 160 }), commit = 0.6, open = false })
 
 local v = kit.view()
 local labels: { [string]: any } = {}
+local quitKeys: { string } = DEFAULT_QUIT_KEYS
+local forceKeys: { string } = DEFAULT_FORCE_KEYS
 local columns: { any } = {}
 local colByCode: { [string]: any } = {}
 local handle: any = nil
@@ -1756,7 +1758,7 @@ local function foot(top, f)
 			end,
 		},
 	}, nil, labels.quit)
-	kit.kbds(quit, "k", QUIT_KEYS)
+	kit.kbds(quit, "k", quitKeys)
 	local force = kit.button(box, "force", {
 		class = "btn sm quiet pr-danger",
 		title = labels.forceQuitTitle,
@@ -1766,7 +1768,7 @@ local function foot(top, f)
 			end,
 		},
 	}, nil, labels.forceQuit)
-	kit.kbds(force, "k", FORCE_KEYS)
+	kit.kbds(force, "k", forceKeys)
 end
 
 local function pill(top, f)
@@ -2025,8 +2027,27 @@ local function handleHostEvent(ui, ev): boolean
 	return true
 end
 
+local function copyKeyList(src: any, fallback: { string }): { string }
+	if type(src) ~= "table" or #src == 0 then
+		return fallback
+	end
+	local out = {}
+	for i = 1, #src do
+		out[i] = tostring(src[i])
+	end
+	return table.freeze(out)
+end
+
+local function applyKeys(data: any)
+	if data and data.keys then
+		quitKeys = copyKeyList(data.keys.quit, DEFAULT_QUIT_KEYS)
+		forceKeys = copyKeyList(data.keys.forceQuit, DEFAULT_FORCE_KEYS)
+	end
+end
+
 local function mount(ui, data)
 	labels = data.labels
+	applyKeys(data)
 	columns = data.columns
 	for _, c in columns do
 		colByCode[c.code] = c
@@ -2055,6 +2076,7 @@ local function mount(ui, data)
 end
 
 local function update(ui, data)
+	applyKeys(data)
 	if data and data.settings then
 		ui.cap.call("procs", "settings", data.settings)
 	end
