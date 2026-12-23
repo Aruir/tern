@@ -271,9 +271,11 @@ impl App {
 	}
 
 	/// Sends what the user wrote with the composer's images: a local command
-	/// runs here; else it goes where [`Gate::lane`] says for `delivery`. An
-	/// empty submit that interrupts while a turn runs and prompts are queued
-	/// stops the turn quietly so the queued prompts send next.
+	/// runs here, a task for another agent goes to that agent's block
+	/// ([`App::hand_over`]); else it goes where [`Gate::lane`] says for
+	/// `delivery`. An empty submit that interrupts while a turn runs and
+	/// prompts are queued stops the turn quietly so the queued prompts send
+	/// next.
 	pub(super) fn submit(&mut self, ui: &mut Ui, raw: &str, delivery: Delivery) {
 		let text = raw.trim();
 		if text.is_empty() && self.draft.composer.attachments().is_empty() {
@@ -285,7 +287,7 @@ impl App {
 			}
 			return;
 		}
-		if self.command(ui, text) {
+		if self.command(ui, text) || self.hand_over(text) {
 			return;
 		}
 		let prompt = Queued {
@@ -449,6 +451,8 @@ impl App {
 		if let Some(history) = self.transcript.rewind_context() {
 			built.blocks.insert(0, history);
 		}
+		// After the text: an agent reads a `/command` off the first block.
+		built.blocks.extend(self.transcript.handed_context());
 		self.transcript.submit_user(User {
 			attachments: built.media,
 			..User::live(prompt.text.clone(), built.images, now_ms())

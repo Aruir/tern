@@ -15,8 +15,8 @@ use tern_sdk::ui::{self, Actions, Node, Span};
 use super::{Action, Context, attachment, compact, duration, grouped, money, tools};
 use crate::{
 	model::{
-		Block, CardAction, Compaction, CompactionStatus, Entry, Notice, SetupState, Thinking, Tone,
-		Tool, Turn, TurnStatus, User,
+		Block, CardAction, Compaction, CompactionStatus, Entry, Notice, NoticeLink, SetupState,
+		Thinking, Tone, Tool, Turn, TurnStatus, User,
 	},
 	msg::Msg,
 	transcript::{Item, Transcript},
@@ -107,12 +107,20 @@ pub fn entry(
 		Entry::News(None) => return Vec::new(),
 		Entry::News(Some(notes)) => super::news::node(transcript, notes, item.id, key),
 		Entry::User(user) => user_node(user, index, key),
-		Entry::Notice { tone, text, href } => {
-			let mut span = Span::new(text.as_str());
-			if let Some(href) = href {
-				span = span.href(href.as_str());
+		Entry::Notice { tone, text, link } => {
+			let span = Span::new(text.as_str());
+			match link {
+				None => notice_row(*tone, span).key(key).into(),
+				Some(NoticeLink::Url(url)) => {
+					notice_row(*tone, span.href(url.as_str())).key(key).into()
+				},
+				Some(NoticeLink::Block(block)) => notice_row(*tone, span)
+					.key(key)
+					.actions(Actions::new().click("show-block"))
+					.on_click(Msg::Transcript(Action::Block(*block)))
+					.child(ui::icon("chevron-right").key("go"))
+					.into(),
 			}
-			notice_row(*tone, span).key(key).into()
 		},
 		Entry::Error { title, code, message, actions } => {
 			error_card(key, &format!("main.{key}"), title, code.as_deref(), message, actions, cx.name)

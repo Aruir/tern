@@ -272,6 +272,32 @@ fn a_cancelled_turn_cancels_its_unfinished_tools() {
 }
 
 #[test]
+fn a_recap_keeps_the_first_prompt_and_the_newest_messages_within_its_size() {
+	let mut t = Transcript::new();
+	assert_eq!(t.recap("Codex"), None);
+	let done = || End::Response(json!({"stopReason":"end_turn"}));
+	t.submit("the goal", 0, 1_000);
+	apply(
+		&mut t,
+		json!({"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"private"}}),
+		1_100,
+	);
+	t.end_turn(done(), 1_200);
+	let short = t.recap("Codex").expect("a recap");
+	assert!(short.contains("Codex") && short.contains("User: \"the goal\"\n"), "{short}");
+	assert!(!short.contains("private") && !short.contains("left out"), "{short}");
+	// Two-byte letters: a cut must not split one.
+	for i in 0..20 {
+		t.submit(format!("prompt {i} {}", "é".repeat(4_000)), 0, 2_000);
+		t.end_turn(done(), 2_100);
+	}
+	let long = t.recap("Codex").expect("a recap");
+	assert!(long.contains("the goal") && long.contains("prompt 19 "), "{}", long.len());
+	assert!(!long.contains("prompt 0 ") && long.contains("earlier messages left out"));
+	assert!(long.len() < super::RECAP_MAX + 1_024, "{}", long.len());
+}
+
+#[test]
 fn a_rewind_without_a_native_cut_carries_only_prior_dialogue_once() {
 	let mut t = Transcript::new();
 	let done = || End::Response(json!({"stopReason":"end_turn"}));

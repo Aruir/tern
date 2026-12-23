@@ -1335,7 +1335,12 @@ impl Script {
 		self.split_with_args(pane, axis, launch, &[])
 	}
 
-	pub(super) fn split_with_args(
+	/// [`Self::split`] with the block running `words`, an argv quoted for its
+	/// shell, in place of `launch`'s command line.
+	///
+	/// # Errors
+	/// As [`Self::split`].
+	pub(crate) fn split_with_args(
 		&mut self,
 		pane: u64,
 		axis: Axis,

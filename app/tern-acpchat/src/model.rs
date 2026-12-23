@@ -95,8 +95,8 @@ pub enum Entry {
 		tone: Tone,
 		/// The text.
 		text: String,
-		/// Where the text links to (a saved file's `file://` URL).
-		href: Option<String>,
+		/// Where the text links to.
+		link: Option<NoticeLink>,
 	},
 	/// A failure card (`omp.error`) with optional buttons.
 	Error {
@@ -124,6 +124,15 @@ pub enum Entry {
 	/// never reach the agent, a copy or a stored session. `None` once a newer
 	/// card replaced it: it draws nothing, and no entry's index moves.
 	News(Option<Notes>),
+}
+
+/// Where a notice's text links to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NoticeLink {
+	/// A URL (a saved file's `file://`).
+	Url(String),
+	/// A block of this Tern (the other end of a hand-over).
+	Block(u64),
 }
 
 /// A user prompt.

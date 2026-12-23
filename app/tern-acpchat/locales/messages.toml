@@ -1618,6 +1618,15 @@ vi = "Hãy dừng lượt (Esc) trước khi quay lại một tin nhắn"
 zh-Hans = "请先停止当前轮次（Esc），再回退到某条消息"
 zh-Hant = "回到某則訊息之前，請先停止本輪（Esc）"
 
+[app_handover.handed_over_to]
+en = "Handed over to {agent}"
+
+[app_handover.handed_over_from]
+en = "Handed over from {agent}"
+
+[app_handover.can_t_hand_the_task_over]
+en = "Can't hand the task over: {error}"
+
 [app_input.no_session_to_fork_yet]
 en = "No session to fork yet"
 ar = "لا توجد جلسة للتفريع منها بعد"
@@ -4509,6 +4518,9 @@ ur = "{method} · API کلید"
 vi = "{method} · khóa API"
 zh-Hans = "{method} · API 密钥"
 zh-Hant = "{method} · API 金鑰"
+
+[overlays_completion.hand_over_a_task]
+en = "hand over a task"
 
 [overlays_completion.no_files]
 en = "No files"

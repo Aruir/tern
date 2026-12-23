@@ -722,6 +722,7 @@ impl App {
 					delivery: Delivery::Interrupt,
 				});
 			}
+			self.take_handover();
 		}
 		self.drain_queue(ui);
 	}

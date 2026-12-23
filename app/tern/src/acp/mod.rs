@@ -7,6 +7,8 @@
 //!   <text>] [--add-dir <path>]…` opens agent `id`'s chat; `tern acp --resume
 //!   <id>:<session>` (or `--fork`, with `--handoff <token>` naming what the
 //!   fork handed over) is how the daemon reopens one.
+//! - `tern acp <id> --handoff <token>` is how a chat hands agent `id` a task
+//!   ([`pane`]); `omp` takes one too, in its own interface ([`omp_chat`]).
 //! - Sessions get Settings › Agents' MCP servers for the agent
 //!   ([`mcp_servers`]) and the `--add-dir` directories, which a `/fork` hands
 //!   its copy, as the chat has them then, along with the message a 'Fork from
@@ -22,6 +24,7 @@
 
 mod args;
 mod fork;
+mod pane;
 mod typed;
 
 use std::{
@@ -37,11 +40,10 @@ use stencil_acp::{
 	catalog::{self, Agent, Custom, Inputs},
 	registry,
 };
-use tern_acpchat::{Exit, ForkHook, ForkRequest, Forward, Launch, Start, Target};
+use tern_acpchat::{Exit, Forward, Handover, Launch, OMP, Start, Target};
 
-use self::args::Invocation;
+use self::{args::Invocation, fork::Handoff, pane::Pane};
 use crate::{
-	daemon::identity::{PANE_ENV, PANE_SOCKET_ENV},
 	exec,
 	settings::{
 		Settings,
@@ -65,8 +67,8 @@ struct Chat {
 	/// Directories the session may reach besides the working directory, as
 	/// given (relative ones against it).
 	add_dirs: Vec<PathBuf>,
-	/// The token of what the fork this chat opens handed over
-	/// (`--handoff`, with `--fork`).
+	/// The token of what the chat that opened this one left for it
+	/// (`--handoff`): a fork's folders, or a task.
 	handoff:  Option<String>,
 	/// The directory the session runs in, as given (relative to the working
 	/// directory): `codex -C DIR`.
@@ -134,6 +136,11 @@ fn direct(id: &str, chat: Chat) -> ExitCode {
 	let settings = Settings::load();
 	let agents = detect(&settings, &dirs, &path);
 	let Some(agent) = agents.iter().find(|agent| agent.id == id).cloned() else {
+		if id == OMP
+			&& let Some(token) = &chat.handoff
+		{
+			return omp_chat(&dirs, token);
+		}
 		stencil_trace::errln!(
 			"{}",
 			stencil_i18n::tr!(
@@ -278,31 +285,31 @@ fn run_chat(
 		},
 		None => cwd,
 	};
-	let in_pane = [PANE_ENV, PANE_SOCKET_ENV]
-		.iter()
-		.all(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()));
 	let mut add_dirs: Vec<PathBuf> = chat.add_dirs.iter().map(|dir| cwd.join(dir)).collect();
 	let start = chat.start;
-	// A fork gets the folders of the chat it forked.
-	if matches!(start, Start::Fork(_))
-		&& let Some(token) = &chat.handoff
-	{
-		// Opening the fork whole, or without its folders, would be a
-		// different fork than the one asked for.
-		let Some(handoff) = fork::take(&dirs.cache, token) else {
-			stencil_trace::errln!("{}", stencil_i18n::tr!("cli.acp_mod.handoff_gone"));
-			return Exit::Quit(1);
-		};
-		for dir in handoff.dirs {
-			if !add_dirs.contains(&dir) {
-				add_dirs.push(dir);
-			}
+	let mut handover = None;
+	if let Some(token) = &chat.handoff {
+		match fork::take(&dirs.cache, token) {
+			Some(handoff) => {
+				for dir in handoff.dirs {
+					if !add_dirs.contains(&dir) {
+						add_dirs.push(dir);
+					}
+				}
+				handover = handoff.task;
+			},
+			// Opening the fork whole, or without its folders, would be a
+			// different fork than the one asked for.
+			None if matches!(start, Start::Fork(_)) => {
+				stencil_trace::errln!("{}", stencil_i18n::tr!("cli.acp_mod.handoff_gone"));
+				return Exit::Quit(1);
+			},
+			// A restore that starts the block's own command again: the task
+			// was taken the first time.
+			None => {},
 		}
 	}
-	let fork: Option<ForkHook> = in_pane.then(|| {
-		let cache = dirs.cache.clone();
-		Box::new(move |request: &ForkRequest<'_>| fork::fork_pane(&cache, request)) as _
-	});
+	let pane = Pane::here(dirs.cache.clone()).map(|pane| Box::new(pane) as _);
 	let mcp_servers = mcp_servers(settings, &agent.id);
 	let host_tools = host_tools(settings, &agent.id);
 	// The chat creates it when it first writes there.
@@ -325,9 +332,10 @@ fn run_chat(
 		effort: chat.effort,
 		mode: chat.mode,
 		prompt: chat.prompt,
+		handover,
 		dirs,
 		path,
-		fork,
+		pane,
 		tern_version: crate::VERSION.to_owned(),
 		exe: crate::exe().map(str::to_owned),
 		mcp_servers,
@@ -380,6 +388,48 @@ fn switch(target: Target) -> ExitCode {
 		// The pane's own `PATH` and environment, as typing `omp` would.
 		Target::Omp => passthrough("omp", &["--append-system-prompt", crate::omp::SYSTEM_NOTE]),
 	}
+}
+
+/// omp in this pane, starting on the task left as `token`, or as it opens
+/// when that was taken already (a restore that starts the block's own
+/// command again).
+fn omp_chat(dirs: &Dirs, token: &str) -> ExitCode {
+	let Handoff { dirs: add_dirs, task } = fork::take(&dirs.cache, token).unwrap_or_default();
+	let mut args: Vec<OsString> =
+		vec!["--append-system-prompt".into(), crate::omp::SYSTEM_NOTE.into()];
+	for dir in add_dirs {
+		args.extend(["--add-dir".into(), dir.into_os_string()]);
+	}
+	if let Some(task) = task {
+		for image in fork::unpack(&dirs.cache, token, &task.images) {
+			let mut mention = OsString::from("@");
+			mention.push(image);
+			args.push(mention);
+		}
+		args.push(omp_message(&task).into());
+	}
+	passthrough("omp", &args)
+}
+
+/// The message omp starts on for `task`: what to do, then the conversation
+/// it comes from.
+fn omp_message(task: &Handover) -> String {
+	// omp reads an argument starting with `@` as a file, with `-` as a flag.
+	let mut message = String::from(if task.task.starts_with(['@', '-']) {
+		" "
+	} else {
+		""
+	});
+	message.push_str(&task.task);
+	for path in &task.files {
+		message.push_str("\nAttached file: ");
+		message.push_str(&path.to_string_lossy());
+	}
+	if let Some(recap) = &task.recap {
+		message.push_str("\n\n");
+		message.push_str(recap);
+	}
+	message
 }
 
 /// Runs the real `cli` with `args` in place of this process: what typing it

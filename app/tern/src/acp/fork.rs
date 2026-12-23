@@ -19,6 +19,10 @@
 //! fails the fork before the daemon is asked; one that is gone by the time
 //! the forked chat starts fails that chat. Files no fork took are removed
 //! once [`HANDOFF_TTL`] old.
+//!
+//! A task handed to another agent ([`super::pane`]) travels the same way:
+//! [`leave_task`] leaves it for the `tern acp <agent> --handoff TOKEN` opened
+//! for it.
 
 use std::{
 	fs, io,
@@ -28,7 +32,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use tern_acpchat::ForkRequest;
+use stencil_filetype::FileType;
+use tern_acpchat::{ForkRequest, Handover, Image};
 
 use crate::daemon::handoff_token;
 
@@ -44,12 +49,15 @@ const HANDOFF_TTL: Duration = Duration::from_hours(1);
 /// The directory under the cache that holds handoffs.
 const FORKS: &str = "forks";
 
-/// What a fork hands the chat it opens.
+/// What a fork, or a task's hand-over, leaves the chat it opens.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Handoff {
-	/// The forking chat's extra folders.
+	/// The chat's extra folders.
 	#[serde(default)]
 	pub(super) dirs: Vec<PathBuf>,
+	/// The task handed over; none for a fork.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub(super) task: Option<Handover>,
 }
 
 /// Forks this pane's chat into a new pane to its right as `request` says,
@@ -57,7 +65,7 @@ pub(super) struct Handoff {
 /// tell the user.
 pub(super) fn fork_pane(cache: &Path, request: &ForkRequest<'_>) -> Result<(), String> {
 	let _span = tracing::debug_span!("acp_fork_pane", session = request.session).entered();
-	let handoff = Handoff { dirs: request.add_dirs.to_vec() };
+	let handoff = Handoff { dirs: request.add_dirs.to_vec(), task: None };
 	let forks = cache.join(FORKS);
 	hand_over(&handoff, |handoff| leave(&forks, handoff, SystemTime::now()), ask_daemon)
 }
@@ -87,11 +95,7 @@ fn hand_over(
 	let token = match &entry {
 		None => None,
 		Some(entry) => {
-			let Some(token) = entry
-				.file_stem()
-				.and_then(|stem| stem.to_str())
-				.and_then(handoff_token)
-			else {
+			let Some(token) = token_of(entry) else {
 				remove(entry, "cannot remove a misnamed fork handoff");
 				tracing::warn!(entry = %entry.display(), "fork handoff named no token");
 				return Err(stencil_i18n::tr!("cli.acp_fork.handoff_file_has_no_name").into_owned());
@@ -106,6 +110,54 @@ fn hand_over(
 		remove(entry, "cannot remove the refused fork's handoff");
 	}
 	forked
+}
+
+/// Leaves `handoff` under `cache` for the chat `open` starts with its token;
+/// what `open` returned. When that is an error, which is for the user, the
+/// entry is taken back.
+pub(super) fn leave_task<T>(
+	cache: &Path,
+	handoff: &Handoff,
+	open: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<T, String> {
+	let entry = leave(&cache.join(FORKS), handoff, SystemTime::now()).map_err(|error| {
+		tracing::warn!(error = %error, "cannot leave the task");
+		error.to_string()
+	})?;
+	token_of(&entry)
+		.ok_or_else(|| stencil_i18n::tr!("cli.acp_fork.handoff_file_has_no_name").into_owned())
+		.and_then(open)
+		.inspect_err(|_| remove(&entry, "cannot remove the refused task"))
+}
+
+/// The token `entry` is taken by.
+fn token_of(entry: &Path) -> Option<&str> {
+	entry.file_stem()?.to_str().and_then(handoff_token)
+}
+
+/// Writes `images`, handed over with `token`, beside the handoffs under
+/// `cache`, for a program that takes images as files; their paths. They go
+/// with the expired handoffs. One that can't be written is left out.
+pub(super) fn unpack(cache: &Path, token: &str, images: &[Image]) -> Vec<PathBuf> {
+	let write = |(at, image): (usize, &Image)| {
+		let kind = FileType::from_mime(&image.mime)?.extension()?;
+		let path = cache.join(FORKS).join(format!("{token}-{at}.{kind}"));
+		write_private(&path, &image.bytes()?)
+			.inspect_err(|error| tracing::warn!(error = %error, "cannot unpack an image"))
+			.ok()?;
+		Some(path)
+	};
+	images.iter().enumerate().filter_map(write).collect()
+}
+
+/// Writes new file `path`, which only this user may read: it holds what was
+/// said in a chat.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+	let mut options = fs::OpenOptions::new();
+	options.write(true).create_new(true);
+	#[cfg(unix)]
+	std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+	io::Write::write_all(&mut options.open(path)?, bytes)
 }
 
 /// Removes `path`, logging `why` when that fails.
@@ -133,9 +185,7 @@ fn leave(forks: &Path, handoff: &Handoff, now: SystemTime) -> io::Result<PathBuf
 	sweep(forks, now);
 	let temp = forks.join(format!("{stem}.tmp"));
 	let entry = forks.join(format!("{stem}.json"));
-	let written = fs::File::create_new(&temp)
-		.and_then(|mut file| io::Write::write_all(&mut file, &json))
-		.and_then(|()| fs::rename(&temp, &entry));
+	let written = write_private(&temp, &json).and_then(|()| fs::rename(&temp, &entry));
 	if let Err(error) = written {
 		let _ = fs::remove_file(&temp);
 		return Err(error);
@@ -143,18 +193,17 @@ fn leave(forks: &Path, handoff: &Handoff, now: SystemTime) -> io::Result<PathBuf
 	Ok(entry)
 }
 
-/// When the entry or temporary file `name` was left, read off its name;
-/// `None` for a name [`leave`] doesn't write.
+/// When the entry, temporary file or image `name` was left, read off its
+/// name; `None` for a name [`leave`] and [`unpack`] don't write.
 fn left_at(name: &str) -> Option<SystemTime> {
-	let stem = name
-		.strip_suffix(".json")
-		.or_else(|| name.strip_suffix(".tmp"))?;
-	let nanos: u64 = stem.split('-').next()?.parse().ok()?;
+	let (stem, _) = name.rsplit_once('.')?;
+	let (nanos, _) = stem.split_once('-')?;
+	let nanos: u64 = nanos.parse().ok()?;
 	Some(UNIX_EPOCH + Duration::from_nanos(nanos))
 }
 
-/// Removes the entries and temporary files in `forks` older than
-/// [`HANDOFF_TTL`] at `now`: left by forks that never started.
+/// Removes the entries, temporary files and images in `forks` older than
+/// [`HANDOFF_TTL`] at `now`: left by forks that never started, or read since.
 fn sweep(forks: &Path, now: SystemTime) {
 	let Ok(entries) = fs::read_dir(forks) else {
 		return;
@@ -222,15 +271,69 @@ mod tests {
 	use super::*;
 
 	fn handoff(dirs: &[&str]) -> Handoff {
-		Handoff { dirs: dirs.iter().map(PathBuf::from).collect() }
+		Handoff { dirs: dirs.iter().map(PathBuf::from).collect(), task: None }
 	}
 
 	/// The token `entry` is taken by.
 	fn token(entry: &Path) -> &str {
-		entry
-			.file_stem()
-			.and_then(|stem| stem.to_str())
-			.expect("named")
+		token_of(entry).expect("named")
+	}
+
+	/// A task with a one-byte PNG (`AQ==`).
+	fn task() -> Handoff {
+		Handoff {
+			dirs: vec![PathBuf::from("/srv/lib")],
+			task: Some(Handover {
+				from:   "Claude Code".into(),
+				block:  3,
+				task:   "fix it".into(),
+				recap:  Some("said".into()),
+				images: vec![Image { mime: "image/png".into(), data: "AQ==".into() }],
+				files:  vec![PathBuf::from("/srv/lib/report.pdf")],
+			}),
+		}
+	}
+
+	#[test]
+	fn a_task_reaches_the_chat_opened_for_it_and_a_refused_one_is_taken_back() {
+		let cache = tempfile::tempdir().expect("temp dir");
+		let taken = leave_task(cache.path(), &task(), |token| {
+			#[cfg(unix)]
+			{
+				use std::os::unix::fs::PermissionsExt as _;
+				let entry = cache.path().join(FORKS).join(format!("{token}.json"));
+				let mode = fs::metadata(entry).expect("left").permissions().mode();
+				assert_eq!(mode & 0o777, 0o600);
+			}
+			Ok(take(cache.path(), token))
+		});
+		assert_eq!(taken, Ok(Some(task())));
+		let mut named = String::new();
+		let refused: Result<(), _> = leave_task(cache.path(), &task(), |token| {
+			token.clone_into(&mut named);
+			Err("no room".to_owned())
+		});
+		assert_eq!(refused, Err("no room".to_owned()));
+		assert_eq!(take(cache.path(), &named), None);
+	}
+
+	#[test]
+	fn a_tasks_images_unpack_beside_it_and_expire_with_it() {
+		let cache = tempfile::tempdir().expect("temp dir");
+		let forks = cache.path().join(FORKS);
+		let now = SystemTime::now();
+		let entry = leave(&forks, &task(), now).expect("leave");
+		let images = task().task.expect("a task").images;
+		let files = unpack(cache.path(), token(&entry), &images);
+		let [file] = &files[..] else {
+			panic!("one image: {files:?}");
+		};
+		assert_eq!(file.extension().and_then(|kind| kind.to_str()), Some("png"));
+		assert_eq!(fs::read(file).expect("the image"), [1]);
+		sweep(&forks, now);
+		assert!(file.exists());
+		sweep(&forks, now + HANDOFF_TTL + Duration::from_secs(1));
+		assert!(!file.exists() && !entry.exists());
 	}
 
 	#[test]

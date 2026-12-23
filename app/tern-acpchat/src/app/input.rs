@@ -341,6 +341,7 @@ impl App {
 				}
 			},
 			Msg::Transcript(view::Action::Edit(index)) => self.rewind(index),
+			Msg::Transcript(view::Action::Block(block)) => self.show_block(block),
 			Msg::Transcript(view::Action::Card(action)) => self.card(action),
 			Msg::Dock(action) => self.dock(ui, action),
 			Msg::Overlay(key, action) if key == completion::KEY => {
@@ -377,10 +378,10 @@ impl App {
 			);
 			return;
 		}
-		match (&self.launch.fork, &self.session.id) {
-			(Some(fork), Some(session)) => {
+		match (&self.launch.pane, &self.session.id) {
+			(Some(pane), Some(session)) => {
 				let request = ForkRequest { session: &session.0, add_dirs: &self.launch.add_dirs };
-				if let Err(err) = fork(&request) {
+				if let Err(err) = pane.fork(&request) {
 					self.transcript.notice(Tone::Error, err);
 				}
 			},

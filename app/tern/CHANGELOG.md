@@ -25,6 +25,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
+- **Hand a task to another agent**: start a draft in an ACP agent's chat with `@` and pick an agent to open it beside the chat with the task and a recap of the conversation
 - **Agent Inspector**: a column beside an omp chat lists its agents with search, filters and actions (Settings › Appearance › Programs)
 - **What's New for agents**: after Claude Code, Codex, Copilot, Antigravity or Mistral Vibe updates, a new chat shows its release notes once; `/changelog` shows them any time
 - **Usage widgets** show limits from agent chats and from omp on connected hosts, including in the browser

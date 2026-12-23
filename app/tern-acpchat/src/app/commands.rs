@@ -12,7 +12,7 @@ use super::{App, CLAUDE, LogView, Ui};
 use crate::{
 	Exit,
 	config::{choices, select_of},
-	model::Tone,
+	model::{NoticeLink, Tone},
 	osc,
 	overlay::{self, Feed},
 	overlays::{auth::SignOut, help::Help, picker::Picker, roster::Roster, traffic::Traffic},
@@ -203,7 +203,7 @@ impl App {
 	/// The local commands this agent supports.
 	fn local_commands(&self) -> Vec<(String, String)> {
 		let list = self.agent.can_list() || self.session.index.is_some();
-		let fork = self.agent.can_fork() && self.launch.fork.is_some();
+		let fork = self.agent.can_fork() && self.launch.pane.is_some();
 		let logout = self.agent.can_logout();
 		let news = self.has_news();
 		COMMANDS
@@ -296,7 +296,9 @@ impl App {
 					path = path.display().to_string()
 				);
 				match stencil_os::path::file_url(&path) {
-					Some(url) => self.transcript.notice_link(Tone::Success, text, url),
+					Some(url) => self
+						.transcript
+						.notice_link(Tone::Success, text, NoticeLink::Url(url)),
 					None => self.transcript.notice(Tone::Success, text),
 				};
 			},

@@ -1,7 +1,9 @@
 use std::{
+	cell::{Cell, RefCell},
 	io,
 	path::{Path, PathBuf},
 	process::Command,
+	rc::Rc,
 	time::{Duration, Instant},
 };
 
@@ -585,6 +587,150 @@ impl tern_sdk::term::Terminal for Scripted {
 	}
 }
 
+/// A pane that takes tasks until `full`, opening block 13 for each.
+#[derive(Clone, Default)]
+struct FakePane {
+	/// The tasks taken, with the agent and folder each went to.
+	taken:   Rc<RefCell<Vec<(crate::Target, PathBuf, crate::Handover)>>>,
+	/// The blocks shown.
+	focused: Rc<RefCell<Vec<u64>>>,
+	/// It refuses to split.
+	full:    Rc<Cell<bool>>,
+}
+
+impl crate::Pane for FakePane {
+	fn block(&self) -> u64 {
+		3
+	}
+
+	fn fork(&self, _: &crate::ForkRequest<'_>) -> Result<(), String> {
+		Err("no forks here".into())
+	}
+
+	fn hand_over(&self, request: &crate::HandoverRequest<'_>) -> Result<u64, String> {
+		if self.full.get() {
+			return Err("no room".into());
+		}
+		self.taken.borrow_mut().push((
+			request.to.clone(),
+			request.cwd.to_owned(),
+			request.handover.clone(),
+		));
+		Ok(13)
+	}
+
+	fn focus(&self, block: u64) -> Result<(), String> {
+		self.focused.borrow_mut().push(block);
+		Ok(())
+	}
+}
+
+#[test]
+fn a_draft_naming_another_agent_goes_to_its_block_with_the_conversation() {
+	let mut chat = Chat::agy();
+	let pane = FakePane::default();
+	chat.app.launch.pane = Some(Box::new(pane.clone()));
+	let mut codex = chat.app.launch.agent.clone();
+	(codex.id, codex.name) = ("codex".into(), "Codex".into());
+	chat.app.launch.agents = vec![chat.app.launch.agent.clone(), codex];
+	chat.app.launch.omp = true;
+	chat.submit("find the leak", Delivery::Interrupt);
+	chat.stream("it is in the pool");
+	chat.answer(Some("find the leak"), Ok(json!({"stopReason": "end_turn"})));
+
+	// No task yet, or no room: the draft stays, its image with it.
+	chat.submit("@codex", Delivery::Interrupt);
+	assert_eq!(chat.app.draft.composer.text, "@codex ");
+	let image = crate::composer::Attachment::new(vec![1], "image/png".into());
+	chat.app.draft.composer.attach(image);
+	let pdf = chat.app.launch.cwd.join("report.pdf");
+	std::fs::write(&pdf, b"%PDF-1.6").expect("report");
+	chat
+		.app
+		.draft
+		.composer
+		.attach(crate::composer::Attachment::media(&pdf).expect("PDF"));
+	pane.full.set(true);
+	chat.submit("@codex fix it", Delivery::Interrupt);
+	assert_eq!(chat.app.draft.composer.text, "@codex fix it");
+	assert_eq!(chat.app.draft.composer.attachments().len(), 2);
+	assert!(pane.taken.borrow().is_empty());
+
+	pane.full.set(false);
+	let text = chat.app.draft.composer.take();
+	chat.submit(&text, Delivery::Interrupt);
+	assert!(chat.app.draft.composer.attachments().is_empty());
+	chat.submit("@omp review it", Delivery::Interrupt);
+	let taken = pane.taken.take();
+	let [(codex, cwd, task), (omp, ..)] = &taken[..] else {
+		panic!("two tasks: {taken:?}");
+	};
+	assert_eq!((codex, omp), (&crate::Target::Agent("codex".into()), &crate::Target::Omp));
+	assert_eq!(cwd, &chat.app.launch.cwd);
+	assert_eq!((task.from.as_str(), task.block, task.task.as_str()), ("Antigravity", 3, "fix it"));
+	assert_eq!(task.images.len(), 1);
+	assert_eq!(task.files, [pdf]);
+	let recap = task.recap.as_deref().expect("a recap");
+	assert!(recap.contains("find the leak") && recap.contains("it is in the pool"), "{recap}");
+
+	// The notice leads to the block.
+	let at = chat.app.transcript.items().len() - 1;
+	let id = chat.app.transcript.items()[at].id;
+	chat.act(&format!("main.e{id}"), "show-block", Value::Null);
+	assert_eq!(*pane.focused.borrow(), [13]);
+
+	// This agent, a folder and a mention further in are prompts of its own.
+	for text in ["@agy go on", "@codex/ holds it", "ask @codex"] {
+		chat.submit(text, Delivery::Interrupt);
+		chat.answer(Some(text), Ok(json!({"stopReason": "end_turn"})));
+	}
+	assert_eq!(chat.prompted(4)[1..], ["@agy go on", "@codex/ holds it", "ask @codex"]);
+	assert!(pane.taken.borrow().is_empty());
+}
+
+#[test]
+fn a_handed_over_task_goes_first_and_brings_its_conversation_until_answered() {
+	let mut chat = Chat::agy();
+	let pdf = chat.app.launch.cwd.join("report.pdf");
+	std::fs::write(&pdf, b"%PDF-1.6").expect("report");
+	chat.app.launch.handover = Some(crate::Handover {
+		from:   "Claude Code".into(),
+		block:  3,
+		task:   "fix it".into(),
+		recap:  Some("what was said".into()),
+		images: Vec::new(),
+		files:  vec![pdf],
+	});
+	chat.app.session.id = None;
+	chat.app.new_session();
+	chat.reply(|p| matches!(p, Pending::New(..)), Ok(json!({"sessionId": "s1"})));
+	assert_eq!(chat.prompted(1), ["fix it"]);
+	assert!(
+		chat
+			.app
+			.transcript
+			.items()
+			.iter()
+			.any(|item| matches!(&item.entry, Entry::Notice {
+				link: Some(crate::model::NoticeLink::Block(3)),
+				..
+			}))
+	);
+	chat.answer(Some("fix it"), Ok(json!({"stopReason": "end_turn"})));
+	chat.submit("and test it", Delivery::Interrupt);
+	assert_eq!(chat.prompted(2), ["fix it", "and test it"]);
+	let sent = chat.wire(3);
+	let prompts: Vec<_> = sent
+		.iter()
+		.filter(|m| m["method"] == "session/prompt")
+		.map(|m| m["params"]["prompt"].as_array().expect("blocks"))
+		.collect();
+	assert_eq!(prompts[0].len(), 3);
+	assert_eq!(prompts[0][1]["name"], "report.pdf");
+	assert_eq!(prompts[0][2]["text"], "what was said");
+	assert_eq!(prompts[1].len(), 1, "the conversation goes with the first prompt only");
+}
+
 /// Set for this test binary rerun as the agent.
 const SILENT_AGENT: &str = "TERN_ACPCHAT_SILENT_AGENT";
 
@@ -718,7 +864,8 @@ impl Chat {
 			prompt: None,
 			dirs: stencil_acp::Dirs { agents: dir.join("agents"), cache: dir.join("cache") },
 			path: std::ffi::OsString::new(),
-			fork: None,
+			handover: None,
+			pane: None,
 			tern_version: "1.0.0".to_owned(),
 			exe: None,
 			mcp_servers: Vec::new(),

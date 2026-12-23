@@ -9,6 +9,7 @@ mod app;
 mod composer;
 mod config;
 mod files;
+mod handover;
 mod history;
 mod i18n;
 mod model;
@@ -38,6 +39,7 @@ mod transcript;
 mod view;
 
 pub use app::run;
+pub use handover::{Handover, HandoverRequest, Image, OMP};
 pub use offer::{Offer, offer};
 
 /// What a fork asks the pane to open.
@@ -49,10 +51,33 @@ pub struct ForkRequest<'a> {
 	pub add_dirs: &'a [PathBuf],
 }
 
-/// Splits the pane into a copy of a chat, as `request` says; an error says
-/// why it couldn't (the folders couldn't be handed over, the daemon
-/// refused), and no pane opens.
-pub type ForkHook = Box<dyn Fn(&ForkRequest<'_>) -> Result<(), String>>;
+/// The Tern pane a chat runs in: what the chat has it open and show beside
+/// itself. Errors are for the user.
+pub trait Pane {
+	/// The block the chat runs in.
+	fn block(&self) -> u64;
+
+	/// Splits the pane into a copy of the chat, as `request` says.
+	///
+	/// # Errors
+	/// The folders couldn't be handed over or the daemon refused; no pane
+	/// opens.
+	fn fork(&self, request: &ForkRequest<'_>) -> Result<(), String>;
+
+	/// Splits the pane into another agent's chat that starts on `request`'s
+	/// task; the block it runs in.
+	///
+	/// # Errors
+	/// The task couldn't be left for the new chat or the pane doesn't split;
+	/// no pane opens.
+	fn hand_over(&self, request: &HandoverRequest<'_>) -> Result<u64, String>;
+
+	/// Shows block `block` and moves the keys there.
+	///
+	/// # Errors
+	/// The block closed or the daemon doesn't answer.
+	fn focus(&self, block: u64) -> Result<(), String>;
+}
 
 /// Everything [`run`] needs to open one agent's chat.
 pub struct Launch {
@@ -74,13 +99,15 @@ pub struct Launch {
 	pub mode:          Option<String>,
 	/// A first prompt to send.
 	pub prompt:        Option<String>,
+	/// The task another agent's chat opened this one for: its first prompt.
+	pub handover:      Option<Handover>,
 	/// Where agents are installed and cached.
 	pub dirs:          Dirs,
 	/// The `PATH` agents and their runners are found on.
 	pub path:          OsString,
-	/// Splits the pane into a copy of this chat (`/fork`); `None` outside a
-	/// daemon pane.
-	pub fork:          Option<ForkHook>,
+	/// The pane it runs in, for `/fork` and handing tasks over; `None`
+	/// outside a daemon pane.
+	pub pane:          Option<Box<dyn Pane>>,
 	/// Tern's version, for `clientInfo`.
 	pub tern_version:  String,
 	/// The program that runs this Tern from a console (`tern::exe`: on

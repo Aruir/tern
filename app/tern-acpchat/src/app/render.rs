@@ -6,6 +6,7 @@ use tern_sdk::{View, ui};
 use super::{App, DIALOG_ID, INPUT_ID, Ui};
 use crate::{
 	config::{choices, current_name, select_of},
+	handover::peers,
 	transcript::now_ms,
 	view::{Context, dock},
 };
@@ -61,6 +62,7 @@ impl App {
 				&self.draft.composer,
 				&commands,
 				&self.transcript.session.commands,
+				&peers(&self.launch),
 				&mut self.draft.files,
 				&self.launch.cwd,
 			);

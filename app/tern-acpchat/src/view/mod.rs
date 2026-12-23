@@ -60,6 +60,8 @@ pub enum Action {
 	CopyReply(u64),
 	/// A button on a transcript card.
 	Card(CardAction),
+	/// A notice's link to this block.
+	Block(u64),
 }
 
 /// A client terminal's `(output, exit code, running)`, by terminal id.

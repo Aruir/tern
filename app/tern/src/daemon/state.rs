@@ -113,12 +113,14 @@ const FILE: &str = "daemon.state";
 const RELAUNCHED: &str = "tern";
 
 impl Handle {
-	/// The command a relaunch runs in place of the pane's own: none for an
-	/// omp (its command runs again); `tern acp` for an ACP chat, whatever
-	/// command started it, as the chat may have switched agents since.
-	pub(super) const fn launcher(&self) -> Option<&'static str> {
+	/// The command a relaunch runs in place of the pane's own `command`: none
+	/// for an omp (its command runs again), but for one a chat handed a task
+	/// to (`tern acp omp --handoff …`), which goes on as plain `omp`;
+	/// `tern acp` for an ACP chat, whatever command started it, as the chat
+	/// may have switched agents since.
+	pub(super) fn launcher(&self, command: &str) -> Option<&'static str> {
 		match self {
-			Self::Omp(_) => None,
+			Self::Omp(_) => command.starts_with("tern acp omp ").then_some("omp"),
 			Self::Acp(_) => Some("tern acp"),
 		}
 	}
@@ -671,7 +673,7 @@ fn relaunch_in(
 	if command.trim().is_empty() || !handle.valid() || !handle.exists() {
 		return None;
 	}
-	let own = handle.launcher().unwrap_or(command);
+	let own = handle.launcher(command).unwrap_or(command);
 	let filtered = filter(Opening { handle, reopen, command: own });
 	let command = filtered.as_deref().unwrap_or(own);
 	let text = handle.text();
@@ -2522,6 +2524,18 @@ mod tests {
 		assert_eq!(
 			relaunch("/bin/sh", &relaunched, None, Reopen::Resume, |_| None),
 			Some(relaunched.clone())
+		);
+		// An omp handed a task goes on as omp, without the task.
+		assert_eq!(
+			relaunch(
+				"/bin/sh",
+				&own(&["-l", "-c", "tern acp omp --handoff 1-2-3"]),
+				Some(&omp(file)),
+				Reopen::Resume,
+				|_| None,
+			)
+			.expect("relaunches")[2],
+			"omp --resume \"$1\""
 		);
 		// A wrapped ACP chat stays one, its filter asked again with `tern acp`.
 		let acp = Handle::Acp(String::from("claude:abc"));

@@ -1,6 +1,7 @@
 //! Completions for the composer (← Hermes `completion.tsx`): `/` at the
 //! start of the draft lists local and agent commands; an `@token` lists the
-//! working directory's files. A caret-anchored list (`omp.autocomplete`):
+//! working directory's files, after the agents a task can be handed to when
+//! it starts the draft. A caret-anchored list (`omp.autocomplete`):
 //! ↑/↓ move, Tab accepts, Enter accepts a row that changes the token (else
 //! the draft is sent), Esc closes. Once the draft reads `/command ` and the
 //! agent's command takes input, its `input.hint` shows as ghost text until
@@ -15,6 +16,7 @@ use tern_sdk::{Key, Node, ui};
 use crate::{
 	composer::Composer,
 	files::Files,
+	handover::{Peer, addressed},
 	msg::Msg,
 	overlay::{Action, item_key},
 };
@@ -52,8 +54,8 @@ pub struct Completion {
 	query:    String,
 	/// The text before the caret last looked at; `None` before the first.
 	asked:    Option<String>,
-	/// The input hint of the command the draft names, while no argument is
-	/// typed.
+	/// The input hint of the command or agent the draft names, while no
+	/// argument is typed.
 	hint:     Option<String>,
 }
 
@@ -98,13 +100,15 @@ impl Completion {
 
 	/// Looks again when the text before `composer`'s caret changed:
 	/// `commands` (`(name, description)`) for a leading `/`, the files of
-	/// `cwd` for an `@token`. `agent` is the agent's command list: a draft
-	/// reading `/name ` for one with `input.hint` ghosts the hint.
+	/// `cwd` for an `@token`, `peers` first for a leading one. `agent` is the
+	/// agent's command list: a draft reading `/name ` for one with
+	/// `input.hint` ghosts the hint, `@peer ` what to type after it.
 	pub fn update(
 		&mut self,
 		composer: &Composer,
 		commands: &[(String, String)],
 		agent: &[acp::AvailableCommand],
+		peers: &[Peer<'_>],
 		files: &mut Files,
 		cwd: &Path,
 	) {
@@ -115,7 +119,11 @@ impl Completion {
 		self.asked = Some(before.to_owned());
 		self.rows.clear();
 		self.selected = 0;
-		self.hint = input_hint(before, agent);
+		self.hint = input_hint(before, agent).or_else(|| {
+			let named = before.ends_with(' ')
+				&& addressed(before, peers).is_some_and(|(_, task)| task.is_empty());
+			named.then(|| stencil_i18n::tr!("overlays_completion.hand_over_a_task").into_owned())
+		});
 		if before.contains('\n') {
 			return;
 		}
@@ -154,27 +162,41 @@ impl Completion {
 			};
 			let start = found.range.start;
 			let query = found.query;
+			let offered = if start == 0 { peers } else { &[] };
+			let agents = offered
+				.iter()
+				.filter(|peer| peer.matches(query))
+				.map(|peer| Row {
+					text:   format!("@{} ", peer.id),
+					label:  peer.name.to_owned(),
+					detail: Some(stencil_i18n::tr!("overlays_completion.hand_over_a_task").into_owned()),
+					icon:   "user",
+				});
 			let ranked =
 				stencil_textbuf::fuzzy::rank(files.list(cwd).iter(), query, |path| path.as_str());
-			self.rows = ranked
-				.into_iter()
+			self.rows = agents
+				.chain(ranked.into_iter().map(|hit| {
+					Row {
+						text:   if hit.item.contains(char::is_whitespace)
+							|| hit.item.contains(['\\', '\'', '"'])
+							|| offered
+								.iter()
+								.any(|peer| peer.id.eq_ignore_ascii_case(hit.item))
+						{
+							format!("@'{}' ", hit.item.replace('\'', "'\\''"))
+						} else {
+							format!("@{} ", hit.item)
+						},
+						label:  hit.item.clone(),
+						detail: None,
+						icon:   if hit.item.ends_with('/') {
+							"folder"
+						} else {
+							"file"
+						},
+					}
+				}))
 				.take(LIMIT)
-				.map(|hit| Row {
-					text:   if hit.item.contains(char::is_whitespace)
-						|| hit.item.contains(['\\', '\'', '"'])
-					{
-						format!("@'{}' ", hit.item.replace('\'', "'\\''"))
-					} else {
-						format!("@{} ", hit.item)
-					},
-					label:  hit.item.clone(),
-					detail: None,
-					icon:   if hit.item.ends_with('/') {
-						"folder"
-					} else {
-						"file"
-					},
-				})
 				.collect();
 			self.from = start;
 			query
@@ -333,7 +355,7 @@ impl Completion {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::history::History;
+	use crate::{Target, history::History};
 
 	/// A composer reading `text`, the caret at its end.
 	fn composer(text: &str) -> Composer {
@@ -359,7 +381,7 @@ mod tests {
 		let mut completion = Completion::default();
 		let composer = composer(text);
 		let commands = [("review".to_owned(), "Review a file".to_owned())];
-		completion.update(&composer, &commands, &agent(), &mut Files::default(), Path::new("/"));
+		completion.update(&composer, &commands, &agent(), &[], &mut Files::default(), Path::new("/"));
 		completion.ghost(&composer)
 	}
 
@@ -375,12 +397,12 @@ mod tests {
 	fn a_dashed_skill_name_finds_its_namespaced_command_and_late_commands_reopen_the_list() {
 		let mut completion = Completion::default();
 		let composer = composer("/ck-co");
-		completion.update(&composer, &[], &[], &mut Files::default(), Path::new("/"));
+		completion.update(&composer, &[], &[], &[], &mut Files::default(), Path::new("/"));
 		assert!(!completion.is_open(), "the agent listed nothing yet");
 		let commands =
 			[("ck:cook".to_owned(), "Cook".to_owned()), ("cost".to_owned(), String::new())];
 		completion.commands_changed();
-		completion.update(&composer, &commands, &[], &mut Files::default(), Path::new("/"));
+		completion.update(&composer, &commands, &[], &[], &mut Files::default(), Path::new("/"));
 		assert_eq!(completion.rows.first().map(|r| r.label.as_str()), Some("ck:cook"));
 	}
 
@@ -392,11 +414,48 @@ mod tests {
 		std::fs::write(root.join("a.mp3 notes.pdf"), b"%PDF").unwrap();
 		let mut composer = composer("see @notes");
 		let mut completion = Completion::default();
-		completion.update(&composer, &[], &[], &mut Files::default(), root);
+		completion.update(&composer, &[], &[], &[], &mut Files::default(), root);
 		assert!(completion.key_press(&Key::named("tab"), &mut composer));
 		let prompt =
 			crate::prompt::build(&composer.text, root, Vec::new(), &acp::PromptCapabilities::new());
 		assert!(matches!(prompt.media.as_slice(), [file] if file.name == "a.mp3 notes.pdf"));
+	}
+
+	#[test]
+	fn agents_lead_the_files_only_where_the_draft_starts() {
+		let dir = tempfile::tempdir().expect("temp dir");
+		std::fs::write(dir.path().join("codegen.rs"), "").expect("a file");
+		std::fs::write(dir.path().join("codex"), "").expect("a file with an agent's name");
+		let peers = [Peer { to: Target::Agent("codex".into()), id: "codex", name: "Codex" }, Peer {
+			to:   Target::Agent("agy-work".into()),
+			id:   "agy-work",
+			name: "Antigravity (Work)",
+		}];
+		let labels = |text: &str| -> Vec<String> {
+			let mut completion = Completion::default();
+			completion.update(&composer(text), &[], &[], &peers, &mut Files::default(), dir.path());
+			completion.rows.into_iter().map(|row| row.label).collect()
+		};
+		let all = labels("@");
+		assert_eq!(all[..2], ["Codex", "Antigravity (Work)"]);
+		assert!(all[2..].iter().any(|label| label == "codegen.rs"));
+		assert_eq!(labels("@codex"), ["Codex", "codex"]);
+		assert_eq!(labels("@anti"), ["Antigravity (Work)"]);
+		assert_eq!(labels("see @codex"), ["codex"]);
+
+		let mut completion = Completion::default();
+		let mut composer = composer("@cod");
+		let cwd = dir.path();
+		completion.update(&composer, &[], &[], &peers, &mut Files::default(), cwd);
+		assert!(completion.key_press(&Key::named("enter"), &mut composer));
+		assert_eq!(composer.text, "@codex ");
+		completion.update(&composer, &[], &[], &peers, &mut Files::default(), cwd);
+		assert_eq!(completion.ghost(&composer), "hand over a task");
+		composer.set("@codex", None);
+		completion.update(&composer, &[], &[], &peers, &mut Files::default(), cwd);
+		assert!(completion.key_press(&Key::named("down"), &mut composer));
+		assert!(completion.key_press(&Key::named("enter"), &mut composer));
+		assert_eq!(composer.text, "@'codex' ");
 	}
 
 	#[test]
@@ -405,10 +464,10 @@ mod tests {
 		let mut composer = composer("/rev");
 		let commands = [("review".to_owned(), "Review a file".to_owned())];
 		let agent = agent();
-		completion.update(&composer, &commands, &agent, &mut Files::default(), Path::new("/"));
+		completion.update(&composer, &commands, &agent, &[], &mut Files::default(), Path::new("/"));
 		assert!(completion.key_press(&Key::named("tab"), &mut composer));
 		assert_eq!(composer.text, "/review ");
-		completion.update(&composer, &commands, &agent, &mut Files::default(), Path::new("/"));
+		completion.update(&composer, &commands, &agent, &[], &mut Files::default(), Path::new("/"));
 		assert_eq!(completion.ghost(&composer), "file to review");
 	}
 }

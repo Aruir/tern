@@ -102,9 +102,9 @@ use stencil_filetype::FileType;
 use stencil_image::Format;
 
 use crate::model::{
-	Attachment, Block, CardAction, Compaction, CompactionStatus, Entry, Failure, Notice, PlanBody,
-	PlanDoc, Thinking, Tokens, Tone, Tool, ToolStatus, Turn, TurnStatus, User, assistant_only,
-	meta_name, meta_parent,
+	Attachment, Block, CardAction, Compaction, CompactionStatus, Entry, Failure, Notice, NoticeLink,
+	PlanBody, PlanDoc, Thinking, Tokens, Tone, Tool, ToolStatus, Turn, TurnStatus, User,
+	assistant_only, meta_name, meta_parent,
 };
 
 mod plans;
@@ -114,6 +114,11 @@ pub use subagents::{ChildPart, Log, Observed};
 #[cfg(test)]
 mod tests;
 mod tools;
+
+/// The most bytes of a message a [`Transcript::recap`] quotes.
+const RECAP_MESSAGE: usize = 2 << 10;
+/// The most bytes of messages a [`Transcript::recap`] quotes.
+const RECAP_MAX: usize = 12 << 10;
 
 /// Where a tool call lives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -484,6 +489,9 @@ pub struct Transcript {
 	next:          u64,
 	/// The prefix the first edited prompt must bring to a fresh session.
 	rewind_prefix: usize,
+	/// The conversation the first prompt was handed over from, until an
+	/// answer shows the agent has it.
+	handed:        Option<String>,
 	/// The streaming turn's index.
 	live:          Option<usize>,
 	/// The live turn's earlier segments (entry indices, oldest first): each
@@ -616,38 +624,84 @@ impl Transcript {
 	}
 
 	/// One model-only block of prior conversation, never a sequence of
-	/// prompts to run. JSON string quoting keeps even multiline messages
-	/// within their own record. Exclude tools, attachments and thoughts.
+	/// prompts to run.
 	pub fn rewind_context(&self) -> Option<acp::ContentBlock> {
 		if self.rewind_prefix == 0 {
 			return None;
 		}
-		let mut history = b"Prior conversation (context only):\n".to_vec();
-		let mut record = |role: &str, text: &str| {
-			history.extend_from_slice(role.as_bytes());
-			history.extend_from_slice(b": ");
-			serde_json::to_writer(&mut history, text).expect("writing a string to memory");
-			history.push(b'\n');
-		};
-		for item in self.items.iter().take(self.rewind_prefix) {
-			match &item.entry {
-				Entry::User(user) => record("User", &user.text),
-				Entry::Turn(turn) => {
-					for block in &turn.blocks {
-						if let Block::Text(text, _) = block {
-							record("Assistant", text);
-						}
-					}
-				},
-				_ => {},
+		let mut history = String::from("Prior conversation (context only):\n");
+		for (role, text) in dialogue(&self.items[..self.rewind_prefix.min(self.items.len())]) {
+			record(&mut history, role, text);
+		}
+		history.push_str("End of prior conversation.\n");
+		Some(model_only(history))
+	}
+
+	/// The conversation so far for another agent, as this chat's `agent`
+	/// hands it a task: the first prompt and the newest messages, at most
+	/// [`RECAP_MAX`] bytes of them, each cut to [`RECAP_MESSAGE`]; `None`
+	/// before anything was said.
+	pub fn recap(&self, agent: &str) -> Option<String> {
+		let mut said: Vec<(Speaker, &str)> = dialogue(&self.items)
+			.filter(|(_, text)| !text.trim().is_empty())
+			.collect();
+		let asked = said
+			.iter()
+			.position(|(speaker, _)| *speaker == Speaker::User);
+		let size = |at: usize| said[at].1.len().min(RECAP_MESSAGE);
+		let mut room = RECAP_MAX - asked.map_or(0, size);
+		let mut newest = said.len();
+		while newest > 0 {
+			let cost = if Some(newest - 1) == asked {
+				0
+			} else {
+				size(newest - 1)
+			};
+			let Some(left) = room.checked_sub(cost) else {
+				break;
+			};
+			room = left;
+			newest -= 1;
+		}
+		let total = said.len();
+		let mut at = 0;
+		said.retain(|_| {
+			let keep = at >= newest || Some(at) == asked;
+			at += 1;
+			keep
+		});
+		if said.is_empty() {
+			return None;
+		}
+		let mut recap = format!(
+			"This task was handed over from a chat with {agent}. That conversation (context only"
+		);
+		if said.len() < total {
+			let _ = write!(recap, "; {} earlier messages left out", total - said.len());
+		}
+		recap.push_str("):\n");
+		for (speaker, text) in said {
+			if text.len() > RECAP_MESSAGE {
+				let cut = &text[..text.floor_char_boundary(RECAP_MESSAGE)];
+				record(&mut recap, speaker, &format!("{cut}…"));
+			} else {
+				record(&mut recap, speaker, text);
 			}
 		}
-		history.extend_from_slice(b"End of prior conversation.\n");
-		let history = String::from_utf8(history).expect("JSON text is UTF-8");
-		Some(acp::ContentBlock::Text(
-			acp::TextContent::new(history)
-				.annotations(acp::Annotations::new().audience(vec![acp::Role::Assistant])),
-		))
+		recap.push_str("End of that conversation.\n");
+		Some(recap)
+	}
+
+	/// The next prompt was handed over from a conversation, `recap`
+	/// ([`Transcript::recap`]).
+	pub fn handed(&mut self, recap: Option<String>) {
+		self.handed = recap;
+	}
+
+	/// The conversation the next prompt was handed over from, as a
+	/// model-only block.
+	pub fn handed_context(&self) -> Option<acp::ContentBlock> {
+		self.handed.clone().map(model_only)
 	}
 
 	/// Drops every entry and the session's turn state (not [`Session`]).
@@ -674,6 +728,7 @@ impl Transcript {
 	fn reset(&mut self, keep: usize) {
 		self.items.truncate(keep);
 		self.rewind_prefix = self.items.len();
+		self.handed = None;
 		self.live = None;
 		self.segments.clear();
 		self.submission = None;
@@ -695,18 +750,12 @@ impl Transcript {
 
 	/// Appends a notice line.
 	pub fn notice(&mut self, tone: Tone, text: impl Into<String>) -> usize {
-		self.push(Entry::Notice { tone, text: text.into(), href: None })
+		self.push(Entry::Notice { tone, text: text.into(), link: None })
 	}
 
-	/// Appends a notice line whose text links to `href` (a saved file's
-	/// `file://` URL).
-	pub fn notice_link(
-		&mut self,
-		tone: Tone,
-		text: impl Into<String>,
-		href: impl Into<String>,
-	) -> usize {
-		self.push(Entry::Notice { tone, text: text.into(), href: Some(href.into()) })
+	/// Appends a notice line whose text links to `link`.
+	pub fn notice_link(&mut self, tone: Tone, text: impl Into<String>, link: NoticeLink) -> usize {
+		self.push(Entry::Notice { tone, text: text.into(), link: Some(link) })
 	}
 
 	/// Appends an error card.
@@ -1206,6 +1255,7 @@ impl Transcript {
 		match end {
 			End::Response(response) => {
 				self.rewind_prefix = 0;
+				self.handed = None;
 				let reason = response
 					.get("stopReason")
 					.and_then(|r| serde_json::from_value::<acp::StopReason>(r.clone()).ok());
@@ -2129,6 +2179,52 @@ fn settle(turn: &mut Turn, unsettled: ToolStatus, spared: &HashSet<String>, now:
 		}
 	}
 	turn.nested.iter_mut().for_each(settle_tool);
+}
+
+/// Who said a message of the [`dialogue`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Speaker {
+	User,
+	Assistant,
+}
+
+/// What `items` say, oldest first: prompts and replies, without tools,
+/// attachments and thoughts.
+fn dialogue(items: &[Item]) -> impl Iterator<Item = (Speaker, &str)> {
+	items.iter().flat_map(|item| {
+		let (prompt, blocks) = match &item.entry {
+			Entry::User(user) => (Some(user.text.as_str()), &[][..]),
+			Entry::Turn(turn) => (None, &turn.blocks[..]),
+			_ => (None, &[][..]),
+		};
+		let replies = blocks.iter().filter_map(|block| match block {
+			Block::Text(text, _) => Some((Speaker::Assistant, text.as_str())),
+			_ => None,
+		});
+		prompt
+			.map(|text| (Speaker::User, text))
+			.into_iter()
+			.chain(replies)
+	})
+}
+
+/// Appends one message to `history` on a line of its own: JSON string
+/// quoting keeps even a multiline one within it.
+fn record(history: &mut String, speaker: Speaker, text: &str) {
+	history.push_str(match speaker {
+		Speaker::User => "User: ",
+		Speaker::Assistant => "Assistant: ",
+	});
+	history.push_str(&Value::from(text).to_string());
+	history.push('\n');
+}
+
+/// `text` as a prompt block the agent reads and no transcript shows.
+fn model_only(text: String) -> acp::ContentBlock {
+	acp::ContentBlock::Text(
+		acp::TextContent::new(text)
+			.annotations(acp::Annotations::new().audience(vec![acp::Role::Assistant])),
+	)
 }
 
 /// A turn's text blocks, trimmed, one paragraph each; `None` without any.

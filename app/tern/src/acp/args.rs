@@ -105,9 +105,6 @@ pub(super) fn parse(args: Vec<String>) -> Result<Invocation, String> {
 		},
 		(None, _) => return Err(stencil_i18n::tr!("cli.acp_args.usage").into_owned()),
 	};
-	if chat.handoff.is_some() && !matches!(chat.start, Start::Fork(..)) {
-		return Err(stencil_i18n::tr!("cli.acp_args.handoff_requires_fork").into_owned());
-	}
 	Ok(Invocation::Direct { agent, chat })
 }
 
@@ -186,7 +183,13 @@ mod tests {
 				}),
 			),
 			(&["--fork=codex:s", "--handoff=../x"], None),
-			(&["claude", "--handoff", "1-2-3"], None),
+			(
+				&["claude", "--handoff", "1-2-3"],
+				Some(Invocation::Direct {
+					agent: "claude".into(),
+					chat:  Chat { handoff: Some("1-2-3".into()), ..Chat::default() },
+				}),
+			),
 			(&["--fork", "codex:s", "--handoff"], None),
 			(&["claude", "--add-dir"], None),
 			(&[], None),

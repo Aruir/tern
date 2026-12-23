@@ -73,6 +73,16 @@ updates; then nothing is downloaded unless you type `/changelog`. Claude
 Code's card also stays away while `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`
 is set.
 
+To hand a task to another agent, start a draft with `@` and pick the agent:
+`@codex review the last change`. Tern opens that agent in a block beside the
+chat, in the same folder, and sends it the task with any files you attached
+and a recap of the conversation: your first prompt and the latest messages,
+up to 12 KB copied from the chat, long messages cut short. Each chat gets a
+line that leads to the other's block when you click it. The agent starts with
+its own model, mode and permissions. `@` lists the available agents only at
+the start of a draft; further in it mentions files. omp can take a task this
+way, without the line back, but not hand one over.
+
 In **Claude Code**, **Codex** and local **Antigravity** chats, each subagent
 gets a card above the composer. Click one to follow its tool calls and
 replies, or type `/agents` to pick from the list. The transcript is
